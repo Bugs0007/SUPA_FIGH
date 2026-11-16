@@ -8,7 +8,7 @@
 
 import type { Controller } from '../input/controllers';
 import { sameTeam } from '../sim/combat';
-import { AIM_LIMIT, BLOCK, DT, FIGHTER_H, GRAB_RANGE, GRAVITY, SHOULDER_Y_STAND, TILE } from '../sim/constants';
+import { AIM_LIMIT, BLOCK, DT, FIGHTER_H, GRAB_RANGE, GRAVITY, HEALTH_MULT, SHOULDER_Y_STAND, TILE } from '../sim/constants';
 import { FISTS, KICK, SLOT, THROW_AIM, weaponDef, type MeleeHit, type ThrowStats } from '../sim/data/weapons';
 import { POKE_BALL, pokemonStage, type PokemonSpecies } from '../sim/data/pokemon';
 import { pokemonAttack, pokemonMelee } from '../sim/data/pokemonAttacks';
@@ -403,7 +403,7 @@ export class BotController implements Controller {
 
     // heal
     const kit = f.inv[SLOT.GADGET];
-    if (!this.isClone && kit?.id === 'medkit' && f.hp < 35 + 30 * this.persona.caution) {
+    if (!this.isClone && kit?.id === 'medkit' && f.hp < (35 + 30 * this.persona.caution) * HEALTH_MULT) {
       this.goal = { t: 'heal' };
       return;
     }

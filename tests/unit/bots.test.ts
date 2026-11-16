@@ -38,8 +38,8 @@ describe('bots', () => {
     d.x = d.px = 27 * TILE;
     d.y = d.py = 14 * TILE; // on the metal catwalk
     const bot = new BotController(() => w, 0, { difficulty: 'hard', seed: 2 });
-    for (let t = 0; t < 60 * 40 && d.hp === 100; t++) w.step([bot.poll(), intent()]);
-    expect(d.hp).toBeLessThan(100);
+    for (let t = 0; t < 60 * 40 && d.hp === d.maxHp; t++) w.step([bot.poll(), intent()]);
+    expect(d.hp).toBeLessThan(d.maxHp);
   });
 
   it('throw solver lands grenades near the target', () => {

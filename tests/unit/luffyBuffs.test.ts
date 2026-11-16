@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HEROES, JET_BAZOOKA, REFLECT } from '../../src/sim/data/heroes';
+import { FORM_HP, HEROES, JET_BAZOOKA, REFLECT } from '../../src/sim/data/heroes';
 import { SLOT } from '../../src/sim/data/weapons';
 import type { Fighter } from '../../src/sim/fighter';
 import { reflects, transform } from '../../src/sim/hero';
@@ -113,7 +113,7 @@ describe('Gear Fifth: the guard throws projectiles back', () => {
     expect(a.facing).toBe(-1);
     step(w, 20, { block: true }, { attack: true });
     step(w, 40, { block: true });
-    expect(a.hp + a.formHp).toBeLessThan(a.maxHp + 4 * 30);
+    expect(a.hp + a.formHp).toBeLessThan(a.maxHp + 4 * FORM_HP);
     expect(b.hp).toBe(b.maxHp);
   });
 });

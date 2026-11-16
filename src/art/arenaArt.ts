@@ -3,7 +3,6 @@ import { PixelCanvas, hash2 } from './canvas';
 import { shade } from './palette';
 import { parseMap, type MapDef } from '../sim/map/mapData';
 import { bakeValleyScenery } from './valleyArt';
-import { paintDistrict } from './districtArt';
 export const ARENA_COLORS: Record<string, [
   string,
   string,
@@ -106,7 +105,7 @@ export function bakeArenaScenery(scene: Phaser.Scene, def: MapDef): string {
   const key = 'arena-scenery-' + def.id;
   if (scene.textures.exists(key))
     return key;
-  const map = parseMap(def), w = (def.district?.column ?? map.w) * 16, h = map.h * 16;
+  const map = parseMap(def), w = map.w * 16, h = map.h * 16;
   const colors = ARENA_COLORS[def.theme] ?? ARENA_COLORS.arena;
   const pc = new PixelCanvas(map.w * 16, h), [accent, warm, dark] = colors;
   const natural = ['leaf', 'citadel', 'alien', 'mine'].includes(def.theme);
@@ -132,8 +131,7 @@ export function bakeArenaScenery(scene: Phaser.Scene, def: MapDef): string {
   for (let y = 3; y < map.h - 1; y++)
     for (let x = 1; x < map.w - 1; x++) {
       const c = def.rows[y][x];
-      const above = def.rows[y - 1]?.[x] ?? '';
-      if (!'-=MBXD#'.includes(c) || !('.SwPbctg'.includes(above) || (x * 16 >= w && above === ':')))
+      if (!'-=MBXD#'.includes(c) || !'.SwPbctg'.includes(def.rows[y - 1]?.[x] ?? ''))
         continue;
       const px = x * 16, py = y * 16;
       if (x % 5 === 0) {
@@ -226,7 +224,6 @@ export function bakeArenaScenery(scene: Phaser.Scene, def: MapDef): string {
       pc.bloom(x, y + 12, 50, 65, accent, .2);
     }
   }
-  if (def.district) paintDistrict(pc, def.id, def.district, map.w, colors);
   scene.textures.addCanvas(key, pc.flush());
   return key;
 }

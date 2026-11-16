@@ -153,7 +153,7 @@ describe('directional Rasengan / Chidori dash', () => {
     if (hit?.t !== 'hit') return;
     expect(hit.dirX).toBeGreaterThan(0.5);
     expect(hit.dirY).toBeLessThan(0);
-    expect(w.fighters[1].hp).toBe(100 - N.damage);
+    expect(w.fighters[1].hp).toBe(w.fighters[1].maxHp - N.damage);
   });
 
   it('knockback follows the dash: sideways as before, straight up launches straight up', () => {
@@ -173,7 +173,7 @@ describe('directional Rasengan / Chidori dash', () => {
     const down = arena(['naruto', ''], [[200, 30, 1], [200, 80, 1]]);
     const v = down.fighters[1];
     const ev: SimEvent[] = [];
-    for (let t = 0; t < 30 && v.hp === 100; t++) {
+    for (let t = 0; t < 30 && v.hp === v.maxHp; t++) {
       v.y = 80;
       v.vy = 0;
       ev.push(...steps(down, 1, [{ ability: true, moveY: 1 }]));
@@ -205,7 +205,7 @@ describe('Rasengan / Chidori clash', () => {
       expect(naruto.id).toBe(swap ? 1 : 0);
       expect(clashes, order).toHaveLength(1);
       // both take the average of the two orbs' damage
-      expect(naruto.hp, order).toBeCloseTo(100 - (N.damage + S.damage) / 2, 6);
+      expect(naruto.hp, order).toBeCloseTo(naruto.maxHp - (N.damage + S.damage) / 2, 6);
       expect(sasuke.maxHp - sasuke.hp, order).toBeCloseTo(naruto.maxHp - naruto.hp, 6);
       const hits = ev.filter((e) => e.t === 'hit');
       expect(hits.filter((e) => e.t === 'hit' && e.victim === naruto.id && e.weapon === 'chidori')).toHaveLength(1);
@@ -233,7 +233,7 @@ describe('Rasengan / Chidori clash', () => {
   it('Naruto vs Sasuke right after the clash: both blown apart, with only Naruto dazed for 1 s', () => {
     const w = arena(['naruto', 'sasuke'], [[120, FLOOR, 1], [300, FLOOR, -1]]);
     const [n, s] = w.fighters;
-    steps(w, 50, [{ ability: true }, { ability: true }], () => n.hp < 100);
+    steps(w, 50, [{ ability: true }, { ability: true }], () => n.hp < n.maxHp);
     expect(n.state).toBe('flinch');
     expect(n.flinchTime).toBe(S.stun);
     expect(s.state).not.toBe('flinch');
@@ -283,7 +283,7 @@ describe('Rasengan / Chidori clash', () => {
     const ev = steps(w, 40, [{ ability: true }, { ability: true }]);
     const c = ev.find((e) => e.t === 'clash');
     expect(c).toBeDefined();
-    expect(n.hp).toBeCloseTo(100 - (N.damage + S.damage) / 2, 6);
+    expect(n.hp).toBeCloseTo(n.maxHp - (N.damage + S.damage) / 2, 6);
     expect(s.maxHp - s.hp).toBeCloseTo(n.maxHp - n.hp, 6);
   });
 
@@ -296,6 +296,6 @@ describe('Rasengan / Chidori clash', () => {
     expect(s.state === 'special' || s.hp < s.maxHp).toBe(true);
     expect(ev.some((e) => e.t === 'clash')).toBe(false);
     expect(s.hp).toBe(s.maxHp - N.damage);
-    expect(n.hp).toBe(100);
+    expect(n.hp).toBe(n.maxHp);
   });
 });

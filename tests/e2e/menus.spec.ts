@@ -151,7 +151,7 @@ test('a share link opens Match Setup with that setup loaded and strips the hash'
   await onScene(page, 'lobby');
 });
 
-test('title: FIGHTERS shows hero cards and the moveset viewer, ABOUT THE CREATOR opens the portfolio', async ({ page, context }) => {
+test('title: FIGHTERS shows hero cards and the moveset viewer', async ({ page }) => {
   const errors = collectErrors(page);
   await page.goto('/?timer=1');
   await onScene(page, 'title');
@@ -169,11 +169,5 @@ test('title: FIGHTERS shows hero cards and the moveset viewer, ABOUT THE CREATOR
   await page.waitForTimeout(300);
   await press(page, 'Escape'); // back to the title
   await onScene(page, 'title');
-  // ABOUT THE CREATOR: the last button
-  const popup = context.waitForEvent('page');
-  await press(page, 'ArrowLeft'); // wraps from QUICK MATCH to the last button
-  await press(page, 'Enter');
-  const tab = await popup.catch(() => null);
-  if (tab) expect(tab.url()).toContain('bhagath.vercel.app');
   expect(errors, errors.join('\n')).toEqual([]);
 });

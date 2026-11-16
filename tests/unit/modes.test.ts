@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BotController } from '../../src/ai/bot';
 import { ACTIONS, findConflicts, DEFAULT_KEYBOARD, cloneBinds, setBinding } from '../../src/input/bindings';
-import { DT } from '../../src/sim/constants';
+import { DT, HEALTH_MULT } from '../../src/sim/constants';
 import { SLOT } from '../../src/sim/data/weapons';
 import { emptyIntent, packIntent, unpackIntent } from '../../src/sim/intent';
 import { Match, type MatchConfig } from '../../src/sim/match';
@@ -39,7 +39,7 @@ describe('deathmatch', () => {
     expect(m.scores.get(100 + a.id)).toBe(1);
     for (let i = 0; i < 70; i++) m.step([]);
     expect(b.alive).toBe(true);
-    expect(b.hp).toBe(100);
+    expect(b.hp).toBe(b.maxHp);
     expect(m.round).toBe(1);
     for (let i = 0; i < 20 / DT && m.phase === 'fight'; i++) m.step([]);
     expect(m.phase).toBe('matchEnd');
@@ -78,7 +78,7 @@ describe('brawl sudden death', () => {
     for (let i = 0; i < 16 / DT; i++) m.step([]);
     expect(w.suddenDeath).toBe(2);
     expect(w.fighters[0].hp).toBeLessThan(hp);
-    for (let i = 0; i < 60 / DT && m.round === 1; i++) m.step([]);
+    for (let i = 0; i < (60 * HEALTH_MULT) / DT && m.round === 1; i++) m.step([]);
     expect(m.round).toBe(2); // everyone drained: draw, next round
   });
 });

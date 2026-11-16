@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applyHit } from '../../src/sim/combat';
-import { DT } from '../../src/sim/constants';
+import { DT, HEALTH_MULT } from '../../src/sim/constants';
 import { HEROES, POWER_ORB } from '../../src/sim/data/heroes';
 import { POKEMON_PARTNERS, POKEMON_TIMING, TRAINER_HP, pokemonStage, pokemonTeam, type PokemonSpecies } from '../../src/sim/data/pokemon';
 import { trainerProtected } from '../../src/sim/pokemon';
@@ -167,7 +167,11 @@ describe('trainer partner teams', () => {
     const { world, ash, rival } = battle(['charmander']);
     const damage = HEROES[hero].base.dash!.damage;
     expect(ash.hp).toBe(TRAINER_HP);
-    expect(applyHit(world, ash, { attacker: rival.id, weapon: hero + ':base', kind: 'melee', damage, kbX: 0, kbY: 0 })).toBe(true);
+    // one hit killed the 12 hp trainer; with scaled health it takes at most HEALTH_MULT hits
+    for (let i = 0; i < HEALTH_MULT && ash.alive; i++) {
+      ash.invuln = 0;
+      expect(applyHit(world, ash, { attacker: rival.id, weapon: hero + ':base', kind: 'melee', damage, kbX: 0, kbY: 0 })).toBe(true);
+    }
     expect(ash.alive).toBe(false);
   });
 

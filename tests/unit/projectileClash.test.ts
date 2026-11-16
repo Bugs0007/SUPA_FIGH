@@ -81,7 +81,7 @@ describe('equal calibers clash', () => {
     expect(w.bullets.some((b) => b.active && b.weapon === 'sasuke:super')).toBe(false);
     expect(hitsBy(events, 'sasuke:super', 0)).toBe(0); // neither arrow got through
     expect(hitsBy(events, 'sasuke:super', 1)).toBe(0);
-    expect(w.fighters[2].hp).toBeLessThan(100); // the bystander under the blast
+    expect(w.fighters[2].hp).toBeLessThan(w.fighters[2].maxHp); // the bystander under the blast
   });
 
   it('two equal fireballs (ability vs ability, same form) clash too', () => {

@@ -1,11 +1,11 @@
-import { FIGHTER_H, FIGHTER_W } from '../constants';
+import { FIGHTER_H, FIGHTER_W, HEALTH_MULT } from '../constants';
 
 export const POKEMON_PARTNERS = ['charmander', 'squirtle', 'bulbasaur', 'pikachu', 'froakie', 'treecko', 'riolu', 'gible'] as const;
 export type PokemonSpecies = (typeof POKEMON_PARTNERS)[number];
 export type PokemonElement = 'fire' | 'water' | 'grass' | 'electric' | 'aura' | 'dragon';
 export const POKE_BALL = 'pokeball';
 // Exposed trainers are human: even a base Rasengan (13) or Chidori (18) is lethal.
-export const TRAINER_HP = 12;
+export const TRAINER_HP = 12 * HEALTH_MULT;
 export type PokemonMove = 'release' | 'recall' | 'evolve' | 'follow' | 'punch' | 'kick' | 'shot' | 'dash' | 'guard' | 'ultimate' | 'mount' | 'carry' | 'ko';
 
 export interface PokemonState {
@@ -161,7 +161,7 @@ export function pokemonStage(species: PokemonSpecies, stage: number) {
   const flies = level >= (line.flightStage ?? Infinity);
   const damageTier = level === maxStage ? 3 : level;
   return {
-    name: line.names[level], width, height, hp: line.hp[level], shot: line.shot[level],
+    name: line.names[level], width, height, hp: line.hp[level] * HEALTH_MULT, shot: line.shot[level],
     dash: line.dash[level], ultimate: line.ultimate[level], element: line.element, maxStage,
     flies, damageTier, trainerBonusHp: 0,
     // The ordinary final evolution precedes the Mega or Bond stage.

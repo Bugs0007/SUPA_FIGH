@@ -61,7 +61,7 @@ describe('Amaterasu',()=>{
     w.step([intent({kick:true})]);run(w,40);
     expect(w.bullets.some(b=>b.weapon==='sasuke:second')).toBe(false);
     expect(b.burnStyle).toBe('amaterasu');expect(b.burn).toBeGreaterThan(2);
-    expect(b.hp).toBeLessThan(100);expect(f.secondCd).toBeGreaterThan(3);
+    expect(b.hp).toBeLessThan(b.maxHp);expect(f.secondCd).toBeGreaterThan(3);
     expect(w.events.some(e=>e.t==='amaterasu'&&e.target===b.id)).toBe(true);
     run(w,70);
     expect(w.events.some(e=>e.t==='hit'&&e.weapon==='amaterasu')).toBe(true);
@@ -80,13 +80,13 @@ describe('Amaterasu',()=>{
     f.team=b.team=1;expect(amaterasuTarget(w,f)).toBe(null);
     f.team=b.team=0;b.invuln=2;
     w.step([intent({kick:true})]);run(w,40);
-    expect(b.hp).toBe(100);expect(b.burn).toBe(0);
+    expect(b.hp).toBe(b.maxHp);expect(b.burn).toBe(0);
   });
 
   it('is instant: the target burns on the press tick, before it can leave range',()=>{
     const w=arena('sasuke',3),[,b]=w.fighters;b.x=b.px=180;
     w.step([intent({kick:true})]);run(w,6); // (a transformed press waits SUPER_WINDOW, 0.1 s, for the other button)
-    expect(b.burnStyle).toBe('amaterasu');expect(b.burn).toBeGreaterThan(2);expect(b.hp).toBeLessThan(100);
+    expect(b.burnStyle).toBe('amaterasu');expect(b.burn).toBeGreaterThan(2);expect(b.hp).toBeLessThan(b.maxHp);
     b.x=b.px=600;run(w,30);expect(b.burn).toBeGreaterThan(0);
   });
 
@@ -115,7 +115,7 @@ describe('transformed combo reach',()=>{
       b.x=b.px=f.x+f.w/2+hit.range+HEROES[hero].forms[level-1].reach+b.w/2+offset;
       f.state='melee';f.combo=0;f.stateTime=hit.windup+.005;
       w.step([intent()]);
-      expect(b.hp<100).toBe(offset<0);
+      expect(b.hp<b.maxHp).toBe(offset<0);
     }
   });
   it('Luffy reaches farther in every successive gear',()=>{

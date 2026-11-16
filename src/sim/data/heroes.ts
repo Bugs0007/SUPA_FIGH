@@ -16,6 +16,7 @@ import { ONE_PIECE_HEROES } from './onePieceHeroes';
 import { rosterSpecial } from './rosterSpecials';
 import { VEGETA } from './vegeta';
 import { TRAINER_HP } from './pokemon';
+import { HEALTH_MULT } from '../constants';
 
 export const HERO_ANIME = ['naruto', 'one-piece', 'dragon-ball', 'bleach', 'black-clover', 'pokemon'] as const;
 export type HeroAnime = (typeof HERO_ANIME)[number];
@@ -244,7 +245,7 @@ export const GENERIC_DURATION = 12;
  * top of the normal health bar (level 3 = three layers). Damage hits the form layers first; when they are
  * gone the transformation wears off. Eating another orb adds a fresh layer (D61).
  */
-export const FORM_HP = 30;
+export const FORM_HP = 30 * HEALTH_MULT;
 /** damage kinds that go straight through the form layers (the world, not a fight) */
 export const FORM_BYPASS = ['fall', 'water', 'drain'] as const;
 /**

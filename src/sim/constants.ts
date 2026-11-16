@@ -12,7 +12,9 @@ export const FIGHTER_W = 10;
 export const FIGHTER_H = 22;
 export const FIGHTER_CROUCH_H = 14;
 export const FIGHTER_ROLL_H = 12;
-export const MAX_HP = 100;
+/** Global health multiplier: base HP, hero HP, form layers, Pokemon and trainer HP. */
+export const HEALTH_MULT = 3;
+export const MAX_HP = 100 * HEALTH_MULT;
 
 // Shoulder height above the feet (arm/weapon pivot). Must match the art frame metadata.
 export const SHOULDER_Y_STAND = 15;
