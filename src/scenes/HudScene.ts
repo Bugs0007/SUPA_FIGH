@@ -20,6 +20,7 @@ import { audio } from '../audio/AudioManager';
 import { padMenu } from '../input/gamepad';
 import { menu } from '../input/menu';
 import { isHumanInput, type MatchScene } from './MatchScene';
+import { MatchIntro } from '../render/MatchIntro';
 
 interface FeedLine {
   objs: Phaser.GameObjects.BitmapText[];
@@ -35,11 +36,14 @@ const PAUSE_ITEMS = [
   { label: 'SETTINGS', action: 'settings' },
   { label: 'CONTROLS', action: 'controls' },
   { label: 'QUIT TO TITLE', action: 'quit' },
+  { label: 'REC CLIPS', action: 'record' },
 ] as const;
 
 /** LAN matches can't be restarted from one device: the pause menu drops that entry and 'quit' leaves the room. */
-function pauseList(net: boolean): readonly { label: string; action: (typeof PAUSE_ITEMS)[number]['action'] }[] {
-  return net ? PAUSE_ITEMS.filter((i) => i.action !== 'restart').map((i) => (i.action === 'quit' ? { ...i, label: 'LEAVE GAME' } : i)) : PAUSE_ITEMS;
+function pauseList(net: boolean, rec: boolean | null): readonly { label: string; action: (typeof PAUSE_ITEMS)[number]['action'] }[] {
+  // the REC CLIPS entry exists only while the dev clip recorder is loaded (rec = null otherwise, and in LAN matches)
+  const items = PAUSE_ITEMS.filter((i) => i.action !== 'record' || rec !== null).map((i) => (i.action === 'record' ? { ...i, label: `REC CLIPS: ${rec ? 'ON' : 'OFF'}` } : i));
+  return net ? items.filter((i) => i.action !== 'restart').map((i) => (i.action === 'quit' ? { ...i, label: 'LEAVE GAME' } : i)) : items;
 }
 
 /** Uncredited deaths: by weapon id first, then by hit kind. */
@@ -100,6 +104,7 @@ export class HudScene extends Phaser.Scene {
   private banner!: Phaser.GameObjects.BitmapText;
   private bannerSub!: Phaser.GameObjects.BitmapText;
   private bannerTime = 0;
+  private intro: MatchIntro | null = null;
   private announce!: Phaser.GameObjects.BitmapText;
   private announceTime = 0;
   private roundText!: Phaser.GameObjects.BitmapText;
@@ -194,6 +199,7 @@ export class HudScene extends Phaser.Scene {
       this.panelCounts.push(Array.from({ length: 12 }, () => this.add.bitmapText(0, 0, 'smo', '').setOrigin(1, 1).setDepth(2)));
     });
     this.roundBanner(1);
+    this.intro = new MatchIntro(this, this.ms);
   }
 
   /** per panel alpha this frame */
@@ -387,7 +393,8 @@ export class HudScene extends Phaser.Scene {
 
     // ---- banner & announcer
     this.bannerTime -= dt;
-    const bAlpha = Math.max(0, Math.min(1, this.bannerTime * 3));
+    this.intro?.update();
+    const bAlpha = this.intro?.active ? 0 : Math.max(0, Math.min(1, this.bannerTime * 3));
     this.banner.setAlpha(bAlpha);
     this.bannerSub.setAlpha(bAlpha);
     this.announceTime -= dt;
@@ -664,7 +671,7 @@ export class HudScene extends Phaser.Scene {
     if (showPause && !this.wasPaused) this.pauseIdx = 0;
     else if (showPause) {
       // (input ignored on the frame the menu opens: START both pauses and confirms)
-      const items = pauseList(!!ms.net);
+      const items = pauseList(!!ms.net, this.recState(ms));
       if (menu.up()) {
         this.pauseIdx = (this.pauseIdx - 1 + items.length) % items.length;
         audio.play('uiMove');
@@ -682,20 +689,26 @@ export class HudScene extends Phaser.Scene {
     this.pingText.setText(net && net.client.rtt >= 0 ? `PING ${Math.round(net.client.rtt)}` : '');
     const pg = this.pauseGfx.clear();
     if (showPause) {
-      const shown = pauseList(!!ms.net);
+      const shown = pauseList(!!ms.net, this.recState(ms));
       panel(pg, 12, 62, 456, 208, hexToNum(P.purple1), true);
       panel(pg, 478, 70, 152, 14 + shown.length * 24 + 6, hexToNum(P.purple1), true);
       rowBar(pg, 482, 92 + this.pauseIdx * 24, 144, 20, Math.floor(this.time.now / 330) % 2 === 0);
       this.pauseBar.setVisible(true);
       this.pauseBar.update();
     } else this.pauseBar.setVisible(false);
-    const listed = pauseList(!!ms.net);
+    const listed = pauseList(!!ms.net, this.recState(ms));
     this.pauseItems.forEach((t, i) => t.setVisible(showPause && i < listed.length).setText(listed[i]?.label ?? '').setTint(i === this.pauseIdx ? 0xffffff : 0x8d95b0));
     this.updatePauseStats(showPause);
     if (ms.wr?.debug) {
       const alive = w.fighters.filter((f) => f.alive).length;
       this.debugText.setText(`FPS ${Math.round(this.game.loop.actualFps)}  SPEED ${ms.speed}X  TICK ${w.tick}  ALIVE ${alive}  BULLETS ${w.bullets.filter((b) => b.active).length}`);
     } else this.debugText.setText('');
+  }
+
+  /** dev clip recorder: is it armed (null = not available, so the pause menu has no entry for it) */
+  private recState(ms: MatchScene): boolean | null {
+    const c = ms.clipControl;
+    return c ? c.recording!().armed : null;
   }
 
   private updatePauseStats(show: boolean): void {

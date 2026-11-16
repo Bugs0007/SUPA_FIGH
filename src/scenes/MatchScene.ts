@@ -31,6 +31,8 @@ import { ReplayFocus } from '../render/ReplayFocus';
 import { padMenu } from '../input/gamepad';
 import { TrailerRig, trailerEnabled } from '../trailer/rig';
 import { freeShot, shotById, type ShotSpec } from '../trailer/shots';
+// type-only: the dev clip recorder is loaded by a dynamic import in main.ts and never bundled in production
+import type { DevHooks } from '../dev/clipRecorder';
 
 export interface PlayerSetup {
   spawn: FighterSpawn;
@@ -53,6 +55,8 @@ export interface MatchSceneData {
   /** LAN play: the match is the server's, shown through this (see src/net/remoteSim.ts). Absent = local play. */
   net?: RemoteSim;
   simulationSpeed?: number;
+  /** dev builds only: Match Setup's RECORD CLIPS (arms the clip recorder; ignored when it is not loaded) */
+  record?: boolean;
 }
 
 /** A fighter this device does not control (remote humans, bots): nothing to poll. */
@@ -178,7 +182,9 @@ export class MatchScene extends Phaser.Scene {
     acc: number;
     age: number;
   } | null = null;
-  private setupData!: MatchSceneData;
+  setupData!: MatchSceneData;
+  /** dev-only hooks (src/dev/clipRecorder.ts via the registry); null in production builds */
+  private dev: DevHooks | null = null;
   /** match events held back while a replay plays (banners after the replay) */
   private heldEvents: MatchEvent[] = [];
 
@@ -193,8 +199,11 @@ export class MatchScene extends Phaser.Scene {
     });
     const params = new URLSearchParams(location.search);
     // ?trailer=1&shot=<id> = a scripted recorded shot; ?trailer=1 alone = free-running clean bot match
-    const shot = trailerEnabled(params) ? (params.has('shot') ? shotById(params.get('shot')) : freeShot(params)) : null;
-    const setup = data?.config ? data : shot ? trailerSetup(shot) : defaultSetup(params);
+    this.dev = (this.registry.get('dev') as DevHooks | undefined) ?? null;
+    // ?trailer=1&clip=<name> (dev only): replay a recorded clip as a trailer shot
+    const clip = trailerEnabled(params) && params.has('clip') ? (this.dev?.clipSetup?.(params) ?? null) : null;
+    const shot = clip ? clip.shot : trailerEnabled(params) ? (params.has('shot') ? shotById(params.get('shot')) : freeShot(params)) : null;
+    const setup = data?.config ? data : clip ? clip.setup : shot ? trailerSetup(shot) : defaultSetup(params);
     this.setupData = setup;
     // the scene instance is reused by restart/start: reset all per-match state
     this.paused = false;
@@ -214,6 +223,8 @@ export class MatchScene extends Phaser.Scene {
     this.net = setup.net ?? null;
     this.netNotice = '';
     this.match = this.net ? this.net.match : new Match(setup.config);
+    this.dev?.matchCreated?.(this);
+    if (data?.record !== undefined && !this.net) this.dev?.setArmed?.(data.record);
     if (this.net) this.net.worldChanged = false;
     this.controllers = setup.players.map((p, i) => {
       if (this.net) {
@@ -250,7 +261,7 @@ export class MatchScene extends Phaser.Scene {
     this.camDir.shakeScale = settings.screenShake;
     if (isTouchDevice()) this.camDir.comfort = 0.8;
     this.buildRenderer();
-    this.trailer = shot ? new TrailerRig(this, shot, params.has('shot')) : null;
+    this.trailer = shot ? new TrailerRig(this, shot, params.has('shot') || !!clip) : null;
     this.trailer?.attach();
 
     this.game.events.on('rescale', this.onRescale, this);
@@ -315,7 +326,9 @@ export class MatchScene extends Phaser.Scene {
         while (this.acc >= DT && steps < maxSteps) {
           for (let i = 0; i < this.controllers.length; i++) this.intents[i] = this.controllers[i].poll();
           this.trailer?.shape(this.intents);
+          this.dev?.beforeStep?.(this, this.intents);
           this.match.step(this.intents);
+          this.dev?.afterStep?.(this);
           this.acc -= DT;
           steps++;
           this.drainEvents();
@@ -348,7 +361,9 @@ export class MatchScene extends Phaser.Scene {
     for (let n = 0; n < ticks; n++) {
       for (let i = 0; i < this.controllers.length; i++) this.intents[i] = this.controllers[i].poll();
       this.trailer?.shape(this.intents);
+      this.dev?.beforeStep?.(this, this.intents);
       this.match.step(this.intents);
+      this.dev?.afterStep?.(this);
       this.match.world.events.length = 0;
       this.match.events.length = 0;
     }
@@ -536,16 +551,27 @@ export class MatchScene extends Phaser.Scene {
     }
   }
 
+  /** dev builds only: the clip recorder's controls for the pause menu (null in production, replays and LAN matches) */
+  get clipControl(): DevHooks | null {
+    return this.dev?.recording && this.dev.setArmed && !this.net && !this.trailer ? this.dev : null;
+  }
+
   /** a settings/controls overlay is open on top of the paused match */
   get overlayOpen(): boolean {
     return this.scene.isActive('settings') || this.scene.isActive('controls');
   }
 
   /** Pause menu actions (driven by the HUD). */
-  pauseAction(a: 'resume' | 'restart' | 'settings' | 'controls' | 'quit'): void {
+  pauseAction(a: 'resume' | 'restart' | 'settings' | 'controls' | 'quit' | 'record'): void {
     if (a === 'resume') {
       this.paused = false;
       audio.play('uiOk');
+    } else if (a === 'record') {
+      const c = this.clipControl;
+      if (c) {
+        c.setArmed!(!c.recording!().armed);
+        audio.play('uiOk');
+      }
     } else if (a === 'restart') {
       if (!this.net) this.scene.restart(this.setupData);
     } else if (a === 'quit') {

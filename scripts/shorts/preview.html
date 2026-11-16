@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clip videos</title>
+<style>
+  :root { --bg: #f4f5f7; --card: #fff; --fg: #16181d; --mut: #5d6470; --line: #d8dbe1; --acc: #c2331f; --accfg: #fff; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f1115; --card: #181b22; --fg: #eceef2; --mut: #9aa1ad; --line: #2a2f39; --acc: #ff6a4d; --accfg: #1a0b07; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.4 system-ui, sans-serif; }
+  header { position: sticky; top: 0; z-index: 2; background: var(--bg); border-bottom: 1px solid var(--line); padding: 12px 16px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+  h1 { font-size: 18px; margin: 0; }
+  .filters { display: flex; gap: 6px; }
+  button.f { border: 1px solid var(--line); background: var(--card); color: var(--fg); padding: 6px 12px; border-radius: 999px; cursor: pointer; font: inherit; }
+  button.f[aria-pressed="true"] { background: var(--acc); color: var(--accfg); border-color: var(--acc); }
+  #state { color: var(--mut); font-size: 13px; margin-left: auto; }
+  main { padding: 16px; display: grid; gap: 16px; max-width: 1200px; margin: 0 auto; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+  .card h2 { margin: 0 0 2px; font-size: 16px; overflow-wrap: anywhere; }
+  .meta { color: var(--mut); font-size: 13px; margin: 0 0 12px; }
+  .tags { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 12px; }
+  .tag { border: 1px solid var(--line); border-radius: 6px; padding: 1px 7px; font-size: 12px; color: var(--mut); }
+  .busy { color: var(--acc); font-weight: 600; }
+  .vids { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+  figure { margin: 0; }
+  figure.short { width: 220px; max-width: 100%; }
+  figure.landscape { flex: 1 1 360px; max-width: 760px; }
+  video { width: 100%; display: block; background: #000; border-radius: 8px; }
+  figure.short video { aspect-ratio: 9 / 16; }
+  figure.landscape video { aspect-ratio: 16 / 9; }
+  figcaption { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 13px; color: var(--mut); flex-wrap: wrap; }
+  a.dl { background: var(--acc); color: var(--accfg); text-decoration: none; padding: 4px 10px; border-radius: 6px; font-weight: 600; }
+  .music { display: flex; align-items: center; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+  .music select { font: inherit; font-size: 13px; background: var(--card); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; max-width: 100%; }
+  .music button { font: inherit; font-size: 13px; border: 1px solid var(--line); background: var(--card); color: var(--fg); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+  .music button.apply { background: var(--acc); color: var(--accfg); border-color: var(--acc); font-weight: 600; }
+  .music button:disabled { opacity: .55; cursor: default; }
+  .music .err { color: var(--acc); font-size: 12px; flex-basis: 100%; }
+  .music .busy { font-size: 13px; }
+  .card .head { display: flex; align-items: flex-start; gap: 8px; }
+  .card .head h2 { flex: 1; }
+  button.del { font: inherit; font-size: 12px; border: 1px solid var(--line); background: transparent; color: var(--mut); border-radius: 6px; padding: 3px 9px; cursor: pointer; }
+  button.del:hover { color: var(--acc); border-color: var(--acc); }
+  button.del:disabled { opacity: .5; cursor: default; }
+  .heroes { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; flex-basis: 100%; }
+  .heroes .lbl { color: var(--mut); font-size: 13px; }
+  .heroes button.f { padding: 3px 10px; font-size: 13px; text-transform: capitalize; }
+  .empty { color: var(--mut); text-align: center; padding: 40px 0; }
+  @media (max-width: 520px) { figure.short { width: 100%; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Clip videos</h1>
+  <div class="filters" role="group" aria-label="Filter">
+    <button class="f" data-f="all" aria-pressed="true">All</button>
+    <button class="f" data-f="short" aria-pressed="false">Shorts</button>
+    <button class="f" data-f="landscape" aria-pressed="false">Landscape</button>
+  </div>
+  <span id="state"></span>
+  <div class="heroes" id="heroes" role="group" aria-label="Fighters"></div>
+</header>
+<main id="list"></main>
+<script>
+(function () {
+  var list = document.getElementById('list');
+  var stateEl = document.getElementById('state');
+  var filter = 'all';
+  var heroSel = {};  // hero id -> true: show only clips with ALL selected fighters in them
+  var heroesEl = document.getElementById('heroes');
+  var deleting = {}; // clip or clip.format -> true while a delete runs
+  var index = [];
+  var status = { current: null, queue: [], recent: [] };
+  var sig = '';
+  var tracks = [];
+  var chosen = {};   // video file -> chosen track id ('none' = the plain render)
+  var mixErr = {};   // video file -> last error text
+  var mixingLocal = {}; // video file -> true while a POST is running
+  var listenAudio = null, listenId = '', listenBtn = null;
+
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function mb(b) { return b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.round(b / 1024) + ' KB'; }
+  function fileUrl(n) { return '/__videos/files/' + encodeURIComponent(n); }
+  function busyOf(clip) {
+    if (status.current && status.current.clip === clip) return 'rendering…';
+    for (var i = 0; i < status.queue.length; i++) if (status.queue[i].clip === clip) return 'queued…';
+    return '';
+  }
+  function entries() {
+    var out = index.slice();
+    var have = {};
+    out.forEach(function (e) { have[e.clip] = 1; });
+    var pending = (status.current ? [status.current] : []).concat(status.queue);
+    pending.forEach(function (j) { if (!have[j.clip]) out.unshift({ clip: j.clip, videos: [], highlights: {}, heroes: [], placeholder: true }); });
+    return out;
+  }
+  function del(clip, format) {
+    var what = format ? 'the ' + (format === 'short' ? 'Short' : 'Landscape') + ' video (and its music mixes)' : 'ALL videos of this clip and the recorded clip file';
+    if (!confirm('Delete ' + what + ' of\n' + clip + '?\n\nThis cannot be undone.')) return;
+    var key = clip + (format ? '.' + format : '');
+    deleting[key] = true; sig = ''; render();
+    fetch('/__videos/delete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ clip: clip, format: format || null }) })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status)); }); })
+      .catch(function (err) { alert('Delete failed: ' + (err.message || err)); })
+      .then(function () { return load('/__videos/index.json').then(function (i) { index = i; }); })
+      .then(function () { delete deleting[key]; sig = ''; render(); });
+  }
+  function heroBar() {
+    var all = {};
+    index.forEach(function (e) { (e.heroes || []).forEach(function (h) { all[h] = (all[h] || 0) + 1; }); });
+    Object.keys(heroSel).forEach(function (h) { if (!all[h]) delete heroSel[h]; });
+    var names = Object.keys(all).sort();
+    heroesEl.textContent = '';
+    if (!names.length) return;
+    heroesEl.appendChild(el('span', 'lbl', 'Fighters:'));
+    names.forEach(function (h) {
+      var b = el('button', 'f', h + ' ' + all[h]);
+      b.type = 'button';
+      b.setAttribute('aria-pressed', String(!!heroSel[h]));
+      b.addEventListener('click', function () { if (heroSel[h]) delete heroSel[h]; else heroSel[h] = true; sig = ''; render(); });
+      heroesEl.appendChild(b);
+    });
+    if (Object.keys(heroSel).length) {
+      var clr = el('button', 'f', 'Clear');
+      clr.type = 'button';
+      clr.addEventListener('click', function () { heroSel = {}; sig = ''; render(); });
+      heroesEl.appendChild(clr);
+    }
+  }
+  function heroMatch(e) {
+    var want = Object.keys(heroSel);
+    if (!want.length) return true;
+    if (e.placeholder) return false;
+    return want.every(function (h) { return (e.heroes || []).indexOf(h) >= 0; });
+  }
+  function variantOf(v, track) {
+    var list = v.variants || [];
+    for (var i = 0; i < list.length; i++) if (list[i].track === track) return list[i];
+    return null;
+  }
+  function stopListen() {
+    if (listenAudio) { listenAudio.pause(); listenAudio = null; }
+    if (listenBtn) listenBtn.textContent = 'Listen';
+    listenId = ''; listenBtn = null;
+  }
+  function listen(id, btn) {
+    var same = listenId === id;
+    stopListen();
+    if (same || id === 'none') return;
+    listenId = id; listenBtn = btn;
+    btn.textContent = 'Loading…';
+    var a = new Audio('/__videos/music/' + encodeURIComponent(id) + '.wav');
+    listenAudio = a;
+    a.addEventListener('playing', function () { if (listenAudio === a) btn.textContent = 'Stop'; });
+    a.addEventListener('ended', function () { if (listenAudio === a) stopListen(); });
+    a.addEventListener('error', function () { if (listenAudio === a) { stopListen(); btn.textContent = 'Listen'; } });
+    a.play().catch(function () { if (listenAudio === a) stopListen(); });
+  }
+  function apply(v, track, done) {
+    mixErr[v.file] = '';
+    mixingLocal[v.file] = true;
+    done();
+    fetch('/__videos/music', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ video: v.file, track: track }) })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status)); return j; }); })
+      .then(function () { return load('/__videos/index.json').then(function (i) { index = i; }); })
+      .catch(function (err) { mixErr[v.file] = String(err.message || err); })
+      .then(function () { delete mixingLocal[v.file]; sig = ''; render(); });
+  }
+  function musicRow(v, vid, a, label) {
+    var row = el('div', 'music');
+    var sel = document.createElement('select');
+    sel.setAttribute('aria-label', 'Music');
+    tracks.forEach(function (t) {
+      var o = document.createElement('option');
+      o.value = t.id;
+      o.textContent = t.name + (variantOf(v, t.id) ? ' (mixed)' : '');
+      sel.appendChild(o);
+    });
+    var cur = chosen[v.file] || 'none';
+    sel.value = cur;
+    var listenB = el('button', '', 'Listen');
+    listenB.type = 'button';
+    var applyB = el('button', 'apply', 'Apply');
+    applyB.type = 'button';
+    var note = el('span', 'busy');
+    function show() {
+      var id = sel.value;
+      var variant = id === 'none' ? null : variantOf(v, id);
+      var file = variant ? variant.file : v.file;
+      if (vid.getAttribute('data-file') !== file) {
+        vid.setAttribute('data-file', file);
+        vid.src = fileUrl(file);
+      }
+      a.href = fileUrl(file); a.download = file;
+      var meta = (v.format === 'short' ? 'Short' : 'Landscape') + ' · ' + v.seconds + ' s · ' + mb(variant ? variant.bytes : v.bytes);
+      label.textContent = meta;
+      var working = !!mixingLocal[v.file];
+      listenB.disabled = id === 'none';
+      applyB.disabled = working || id === 'none' || !!variant || !v.sfx;
+      applyB.textContent = working ? 'mixing…' : variant ? 'Applied' : 'Apply';
+      sel.disabled = working;
+      note.textContent = working ? 'mixing…' : (!v.sfx && id !== 'none' ? 'older render: run npm run videos -- <clip> --force first' : '');
+    }
+    sel.addEventListener('change', function () { chosen[v.file] = sel.value; show(); });
+    listenB.addEventListener('click', function () { listen(sel.value, listenB); });
+    applyB.addEventListener('click', function () {
+      chosen[v.file] = sel.value;
+      apply(v, sel.value, show);
+    });
+    row.appendChild(sel); row.appendChild(listenB); row.appendChild(applyB); row.appendChild(note);
+    if (mixErr[v.file]) row.appendChild(el('span', 'err', mixErr[v.file]));
+    show();
+    return row;
+  }
+  function card(e) {
+    var c = el('section', 'card');
+    var head = el('div', 'head');
+    head.appendChild(el('h2', '', e.clip));
+    if (!e.placeholder) {
+      var dAll = el('button', 'del', deleting[e.clip] ? 'Deleting…' : 'Delete clip');
+      dAll.type = 'button';
+      dAll.disabled = !!deleting[e.clip] || !!busyOf(e.clip);
+      dAll.title = 'Delete every video of this clip and the recorded clip file';
+      dAll.addEventListener('click', function () { del(e.clip, null); });
+      head.appendChild(dAll);
+    }
+    c.appendChild(head);
+    var bits = [];
+    if (e.heroes && e.heroes.length) bits.push(e.heroes.join(' vs '));
+    if (e.map) bits.push('map ' + e.map);
+    if (e.round != null) bits.push('round ' + e.round);
+    if (e.winner) bits.push('winner ' + e.winner);
+    if (e.ticks) bits.push((e.ticks / 60).toFixed(1) + ' s sim');
+    var m = el('p', 'meta', bits.join(' · '));
+    var busy = busyOf(e.clip);
+    if (busy) m.appendChild(el('span', 'busy', (bits.length ? ' · ' : '') + busy));
+    c.appendChild(m);
+    var types = Object.keys(e.highlights || {});
+    if (types.length) {
+      var t = el('div', 'tags');
+      types.forEach(function (k) { t.appendChild(el('span', 'tag', k + ' ' + e.highlights[k])); });
+      c.appendChild(t);
+    }
+    var wrap = el('div', 'vids');
+    (e.videos || []).forEach(function (v) {
+      if (filter !== 'all' && v.format !== filter) return;
+      var fig = el('figure', v.format);
+      var vid = document.createElement('video');
+      vid.controls = true; vid.preload = 'none'; vid.playsInline = true;
+      if (v.poster) vid.poster = fileUrl(v.poster);
+      vid.src = fileUrl(v.file);
+      vid.setAttribute('data-file', v.file);
+      fig.appendChild(vid);
+      var cap = el('figcaption');
+      var label = el('span', '', (v.format === 'short' ? 'Short' : 'Landscape') + ' · ' + v.seconds + ' s · ' + mb(v.bytes));
+      cap.appendChild(label);
+      var a = el('a', 'dl', 'Download');
+      a.href = fileUrl(v.file); a.download = v.file;
+      cap.appendChild(a);
+      var key = e.clip + '.' + v.format;
+      var d = el('button', 'del', deleting[key] ? 'Deleting…' : 'Delete');
+      d.type = 'button';
+      d.disabled = !!deleting[key] || !!deleting[e.clip];
+      d.addEventListener('click', function () { del(e.clip, v.format); });
+      cap.appendChild(d);
+      fig.appendChild(cap);
+      if (tracks.length) fig.appendChild(musicRow(v, vid, a, label));
+      wrap.appendChild(fig);
+    });
+    if (wrap.children.length) c.appendChild(wrap);
+    else if (!busy) c.appendChild(el('p', 'meta', 'No ' + (filter === 'all' ? '' : filter + ' ') + 'video yet.'));
+    return c;
+  }
+  function render() {
+    var s = JSON.stringify([filter, heroSel, deleting, index, status.current, status.queue, status.mixing, tracks.length, mixErr]);
+    if (s === sig) return;
+    sig = s;
+    // keep playing videos alive: only rebuild when something changed
+    list.textContent = '';
+    heroBar();
+    var es = entries().filter(heroMatch);
+    if (!es.length) list.appendChild(el('p', 'empty', Object.keys(heroSel).length ? 'No clip has all of: ' + Object.keys(heroSel).join(' + ') : 'No clips rendered yet. Record one in a dev match (REC CLIPS), or run: npm run videos -- --all'));
+    es.forEach(function (e) { list.appendChild(card(e)); });
+    var n = (status.current ? 1 : 0) + status.queue.length;
+    stateEl.textContent = n ? n + ' render' + (n > 1 ? 's' : '') + ' in progress' : (status.autoRender === false ? 'auto-render off' : 'idle');
+  }
+  function load(url) { return fetch(url, { cache: 'no-store' }).then(function (r) { return r.json(); }); }
+  function poll() {
+    var prevBusy = !!status.current || status.queue.length > 0;
+    load('/__videos/status.json').then(function (s) {
+      status = s;
+      var busy = !!s.current || s.queue.length > 0;
+      if (busy || prevBusy) return load('/__videos/index.json').then(function (i) { index = i; });
+    }).catch(function () {}).then(render);
+  }
+  document.querySelectorAll('button.f').forEach(function (b) {
+    b.addEventListener('click', function () {
+      filter = b.dataset.f;
+      document.querySelectorAll('button.f').forEach(function (x) { x.setAttribute('aria-pressed', String(x === b)); });
+      render();
+    });
+  });
+  load('/__videos/music.json').then(function (t) { tracks = t; }).catch(function () {})
+    .then(function () { return load('/__videos/index.json'); }).then(function (i) { index = i; }).catch(function () {})
+    .then(function () { poll(); setInterval(poll, 4000); });
+})();
+</script>
+</body>
+</html>

@@ -3,6 +3,7 @@
 import { BotController } from './bot';
 import type { Difficulty } from './botData';
 import { DT } from '../sim/constants';
+import type { Intent } from '../sim/intent';
 import { Match } from '../sim/match';
 
 export interface SimReport {
@@ -26,6 +27,8 @@ export function runBotSim(opts: {
   /** heroes for the first bots (M9) */
   heroes?: string[];
   heroPowers?: boolean;
+  /** called around every match.step (the dev clip recorder test records through it) */
+  observe?: { before?(match: Match, intents: Intent[]): void; after?(match: Match): void };
 }): SimReport {
   const kills: Record<string, number> = {};
   let rounds = 0;
@@ -56,7 +59,9 @@ export function runBotSim(opts: {
       let t = 0;
       while (match.round === startRound && t < cap) {
         for (let i = 0; i < bots.length; i++) intents[i] = bots[i].poll();
+        opts.observe?.before?.(match, intents);
         match.step(intents);
+        opts.observe?.after?.(match);
         const w = match.world;
         for (const e of w.events) if (e.t === 'kill') kills[e.weapon || '?'] = (kills[e.weapon || '?'] ?? 0) + 1;
         w.events.length = 0;

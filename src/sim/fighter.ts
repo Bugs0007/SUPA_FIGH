@@ -45,6 +45,7 @@ import {
   JUMP_VEL,
   KNOCKDOWN_TIME,
   LEDGE_CLIMB_TIME,
+  HEALTH_MULT,
   MAX_FALL,
   MAX_HP,
   ROLL_IFRAMES,
@@ -380,7 +381,7 @@ export interface FighterSpawn {
 export function createFighter(id: number, spec: FighterSpawn, x: number, y: number): Fighter {
   const hero = heroDef(spec.hero ?? spec.abilityHero);
   const trainer = spec.hero === 'ash' ? createTrainer(pokemonSpecies(spec.pokemon), spec.startForm, spec.pokemonTeam) : undefined;
-  const hp = trainer ? TRAINER_HP : hero?.stats.hp ?? MAX_HP;
+  const hp = trainer ? TRAINER_HP : hero ? hero.stats.hp * HEALTH_MULT : MAX_HP;
   const startLevel = hero && hero.id !== 'ash' && spec.master === undefined ? Math.max(0, Math.min(maxLevel(hero.id), Math.floor(spec.startForm ?? 0))) : 0;
   return {
     id,

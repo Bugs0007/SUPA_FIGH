@@ -73,6 +73,8 @@ export class CameraDirector {
   private first = true;
   /** trailer mode: a scripted camera (world x/y, zoom, smoothing 1/s) replaces the automatic framing */
   manual: { x: number; y: number; z: number; k: number } | null = null;
+  /** visible width in native px for the map-edge clamp (trailer ?portrait=1 crops a narrower strip out of the view) */
+  viewW = VIEW_W;
 
   constructor(
     private cam: Phaser.Cameras.Scene2D.Camera,
@@ -203,7 +205,7 @@ export class CameraDirector {
     }
 
     // clamp to map (or center when the view is bigger than the map)
-    const halfW = VIEW_W / this.z / 2;
+    const halfW = this.viewW / this.z / 2;
     const halfH = VIEW_H / this.z / 2;
     const cx = focus?.follow ? this.x : halfW * 2 >= mapW ? mapW / 2 : Math.max(halfW, Math.min(mapW - halfW, this.x));
     const cy = focus?.follow ? this.y : halfH * 2 >= mapH ? mapH / 2 : Math.max(halfH, Math.min(mapH - halfH, this.y));

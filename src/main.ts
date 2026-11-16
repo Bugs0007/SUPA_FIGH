@@ -68,6 +68,10 @@ const game = new Phaser.Game({
 });
 game.registry.set('scale', k);
 if (new URLSearchParams(location.search).has('trailer')) installTrailerDriver(game);
+// Dev-only clip recorder (F9 / ?rec=1, ?trailer=1&clip=): never part of a production build (scripts/check-no-recorder.mjs)
+if (import.meta.env.DEV || import.meta.env.VITE_CLIP_RECORDER === '1') {
+  game.registry.set('devReady', import('./dev/clipRecorder').then((m) => m.install(game)));
+}
 
 // A share link pasted into a tab that already has the game open only changes the hash: load it into Match Setup
 // (never over a running match).

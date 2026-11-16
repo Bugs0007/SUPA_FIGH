@@ -12,3 +12,6 @@ trailer/trailer_master.mp4
 
 # local HTTPS certificates (mkcert), never committed
 certs/
+
+# dev clip recorder output (src/dev/clipRecorder.ts)
+clips/

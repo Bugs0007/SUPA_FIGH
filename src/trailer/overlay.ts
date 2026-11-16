@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { VIEW_H, VIEW_W } from '../game/display';
 import { bindZoom } from '../scenes/ui';
 import type { MatchScene } from '../scenes/MatchScene';
+import { MatchIntro } from '../render/MatchIntro';
 
 interface Item {
   main: Phaser.GameObjects.BitmapText;
@@ -18,6 +19,7 @@ const easeOut = (t: number) => 1 - (1 - t) * (1 - t) * (1 - t);
 /** Trailer title/caption overlay drawn above the match (fades, dim, pixel-font slams). Frame-driven, no tweens. */
 export class TrailerOverlay extends Phaser.Scene {
   private items: Item[] = [];
+  private intro: MatchIntro | null = null;
   private fade!: Phaser.GameObjects.Rectangle;
   private flash!: Phaser.GameObjects.Rectangle;
   private dimRect!: Phaser.GameObjects.Rectangle;
@@ -31,6 +33,8 @@ export class TrailerOverlay extends Phaser.Scene {
     const ms = this.scene.get('match') as MatchScene;
     const spec = ms.trailer!.spec;
     this.items = [];
+    // recorded clips (dev replay) get the same versus intro as normal play; scripted trailer shots do not
+    this.intro = spec.id.startsWith('clip:') ? new MatchIntro(this, ms) : null;
     this.dimRect = this.add.rectangle(0, 0, VIEW_W, VIEW_H, 0x05030a, 0).setOrigin(0, 0).setDepth(1);
     for (const o of spec.overlays ?? []) {
       const font = o.font ?? 'pxo';
@@ -49,6 +53,7 @@ export class TrailerOverlay extends Phaser.Scene {
     const rig = ms.trailer;
     if (!rig) return;
     const vf = rig.vf;
+    this.intro?.update();
     const spec = rig.spec;
     // dim (behind the end card) ramps in with the first overlay
     this.dimRect.setAlpha(spec.dim ?? 0);

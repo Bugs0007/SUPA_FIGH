@@ -21,6 +21,40 @@ export interface AudioLogEntry {
 }
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+/** ?portrait=1: the 9:16 centre strip (scripts/shorts) that is cropped out of the landscape view, in native px */
+export const PORTRAIT_W = (VIEW_H * 9) / 16;
+/** portrait zoom floor: about 145 native px of arena across the strip */
+const PORTRAIT_MIN_Z = 1.4;
+
+/** portrait focus: the pair is kept at least this many video frames unless a fighter dies */
+const FOCUS_HOLD = 60;
+/** portrait focus: another pair must be this much closer (ratio of distances) to take over */
+const FOCUS_SWITCH = 0.75;
+
+/**
+ * Portrait camera focus (pure). Picks the closest pair of `pts` (alive fighters, index = fighter id), with hysteresis:
+ * keeps `cur` while both are alive, until it was held FOCUS_HOLD frames AND another pair is clearly closer.
+ * Returns null with fewer than two points.
+ */
+export function pickFocusPair(pts: Map<number, [number, number]>, cur: [number, number] | null, heldFrames: number): [number, number] | null {
+  if (pts.size < 2) return null;
+  const d = (a: number, b: number) => Math.hypot(pts.get(a)![0] - pts.get(b)![0], pts.get(a)![1] - pts.get(b)![1]);
+  let best: [number, number] | null = null;
+  let bd = Infinity;
+  const ids = [...pts.keys()];
+  for (let i = 0; i < ids.length; i++)
+    for (let j = i + 1; j < ids.length; j++) {
+      const dd = d(ids[i], ids[j]);
+      if (dd < bd) {
+        bd = dd;
+        best = [ids[i], ids[j]];
+      }
+    }
+  if (cur && pts.has(cur[0]) && pts.has(cur[1])) {
+    if (heldFrames < FOCUS_HOLD || bd > d(cur[0], cur[1]) * FOCUS_SWITCH) return cur;
+  }
+  return best;
+}
 
 export class TrailerRig {
   /** video frame index (0 = first recorded frame) */
@@ -34,6 +68,14 @@ export class TrailerRig {
   readonly events: { vf: number; tick: number; what: string }[] = [];
   /** the recorder has taken over: until then the match scene stays frozen */
   live: boolean;
+  /** ?portrait=1: frame the action for a centre 9:16 crop (YouTube Shorts) */
+  private focusPair: [number, number] | null = null;
+  private focusSince = 0;
+  /** portrait: the one fighter followed while the focus pair is too far apart to share the strip (-1 = none) */
+  private solo = -1;
+  /** last camera target x (portrait solo choice) */
+  private lastX = 0;
+  readonly portrait = new URLSearchParams(location.search).get('portrait') === '1';
 
   /**
    * capture = a recorded shot (?shot=<id>: frozen until the recorder drives it, sounds are logged, not played).
@@ -45,6 +87,7 @@ export class TrailerRig {
     readonly capture: boolean,
   ) {
     this.live = !capture;
+    if (this.portrait) scene.camDir.viewW = PORTRAIT_W;
     // keep the trailer family friendly: no blood splatter (in-memory only, never saved)
     settings.gore = false;
     if (!capture) return;
@@ -156,7 +199,19 @@ export class TrailerRig {
       let r = -Infinity;
       let t = Infinity;
       let b = -Infinity;
-      for (const i of key.track) {
+      // portrait: follow the closest pair of fighters still standing (the last one alone; everyone when nobody is)
+      let only = key.track;
+      if (this.portrait) {
+        const alive = key.track.filter((i) => w.fighters[i]?.alive);
+        if (alive.length) only = alive;
+        const pts = new Map<number, [number, number]>();
+        for (const i of alive) pts.set(i, [w.fighters[i].x, w.fighters[i].y]);
+        const pair = pickFocusPair(pts, this.focusPair, this.vf - this.focusSince);
+        if (!pair || !this.focusPair || pair[0] !== this.focusPair[0] || pair[1] !== this.focusPair[1]) this.focusSince = this.vf;
+        this.focusPair = pair;
+        if (pair) only = pair;
+      }
+      for (const i of only) {
         const f = w.fighters[i];
         if (!f) continue;
         const fx = f.x;
@@ -170,8 +225,26 @@ export class TrailerRig {
       y = (t + b) / 2 + (key.dy ?? 0);
       if (key.fit) {
         const pad = key.pad ?? 70;
-        const fz = Math.min((VIEW_W - pad * 2) / Math.max(1, r - l), (VIEW_H - pad) / Math.max(1, b - t));
-        z = clamp(fz, key.fit[0], key.fit[1]);
+        if (this.portrait) {
+          // fit the focus pair into the narrow strip (smaller side margins); others may leave the frame
+          const fz = Math.min((PORTRAIT_W - pad * 0.8) / Math.max(1, r - l), (VIEW_H - pad) / Math.max(1, b - t));
+          // a phone screen needs big fighters: never zoom out past PORTRAIT_MIN_Z (a far-apart pair is cut, not shrunk)
+          z = clamp(fz, Math.max(key.fit[0], PORTRAIT_MIN_Z), Math.max(key.fit[1], PORTRAIT_MIN_Z));
+          // the pair does not fit the strip: aiming at their midpoint would frame nobody, so stay on one of them
+          // (the one nearer to where the camera already looks; kept until it dies or the pair changes)
+          if (only.length === 2 && r - l > (PORTRAIT_W / z) * 0.75) {
+            if (!only.includes(this.solo) || !w.fighters[this.solo]?.alive) {
+              const [a, c] = only;
+              this.solo = Math.abs(w.fighters[a].x - this.lastX) <= Math.abs(w.fighters[c].x - this.lastX) ? a : c;
+            }
+            const f = w.fighters[this.solo];
+            x = f.x + (key.dx ?? 0);
+            y = f.y - 12 + (key.dy ?? 0);
+          } else this.solo = -1;
+        } else {
+          const fz = Math.min((VIEW_W - pad * 2) / Math.max(1, r - l), (VIEW_H - pad) / Math.max(1, b - t));
+          z = clamp(fz, key.fit[0], key.fit[1]);
+        }
       }
     }
     // slow push-in / pull-back over the shot (z multiplier drifts from 1 to drift)
@@ -185,6 +258,7 @@ export class TrailerRig {
       y = cine.y - 8;
       z = Math.max(z, key.cine);
     }
+    this.lastX = x;
     cd.manual = { x, y, z, k: cine && key.cine ? 8 : (key.k ?? 5) };
     cd.update(dt, w, null);
   }

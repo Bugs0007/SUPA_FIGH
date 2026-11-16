@@ -13,6 +13,8 @@ import { menu } from '../input/menu';
 import { saveSettings, settings } from '../game/settings';
 import { getMap, MAP_LIST } from '../sim/map/maps';
 import { MODE_NAMES } from '../sim/match';
+// type-only: the dev clip recorder is loaded by a dynamic import in main.ts and never bundled in production
+import type { DevHooks } from '../dev/clipRecorder';
 
 import {
   DIFF_ORDER,
@@ -43,9 +45,10 @@ const SLOT_COLS = ['kind', 'team', 'skill', 'look', 'form', 'pokemon'] as const;
 const SLOT_COL_X = [36, 118, 162, 214, 268, 306];
 const SLOT_COL_W = [76, 38, 46, 48, 33, 30];
 const SETTINGS = ['map', 'mode', 'length', 'sudden', 'ff', 'weapons', 'chaos', 'powers', 'fall', 'start', 'controls', 'simulate', 'share'] as const;
-/** rules panel row pitch (px): 13 rows still clear the map preview below */
+type Setting = (typeof SETTINGS)[number] | 'record';
+/** rules panel row pitch (px): 13 rows still clear the map preview below (the dev-only 14th row tightens it to 14) */
 const SET_H = 15;
-type Setting = (typeof SETTINGS)[number];
+const SET_H_DEV = 14;
 
 const padStyleOf = () => inputDevice.pad;
 const cycle = <T,>(list: readonly T[], cur: T, d: number): T => list[(list.indexOf(cur) + d + list.length) % list.length];
@@ -53,6 +56,11 @@ const cycle = <T,>(list: readonly T[], cur: T, d: number): T => list[(list.index
 /** Match setup: 10 fighter slots (keyboard / gamepad / bot / empty, team, bot skill, look) + rules. */
 export class LobbyScene extends Phaser.Scene {
   private cfg!: LobbyCfg;
+  /** rules rows: SETTINGS, plus RECORD CLIPS (after FALL DEATH) when the dev clip recorder is loaded */
+  private list: Setting[] = [...SETTINGS];
+  private setH = SET_H;
+  /** dev only: start the match with the clip recorder armed (not saved) */
+  private record = false;
   private row = 0;
   private col = 0;
   private texts: Phaser.GameObjects.BitmapText[][] = [];
@@ -85,6 +93,12 @@ export class LobbyScene extends Phaser.Scene {
     if (data?.shared) saveLobby(this.cfg);
     this.notice = data?.shared ? 'SHARED SETUP LOADED' : '';
     this.noticeT = data?.shared ? 3 : 0;
+    // dev clip recorder loaded: add its RECORD CLIPS row (the scene instance is reused: rebuild every time)
+    const dev = this.registry.get('dev') as DevHooks | undefined;
+    this.list = [...SETTINGS];
+    if (dev?.setArmed) this.list.splice(this.list.indexOf('fall') + 1, 0, 'record');
+    this.setH = this.list.length > SETTINGS.length ? SET_H_DEV : SET_H;
+    this.record = false;
     this.row = 0;
     this.teamPicker = null;
     this.col = 0;
@@ -112,13 +126,13 @@ export class LobbyScene extends Phaser.Scene {
       this.add.zone(303, y, 34, 26).setOrigin(0).setInteractive({ useHandCursor: true })
         .on('pointerdown', () => { if (!this.teamPicker) { this.row = i; this.col = 5; this.openLoadout(i); } });
     }
-    SETTINGS.forEach((_, i) => {
-      this.settingLabels.push(this.add.bitmapText(354, 52 + i * SET_H, 'sm', '').setTint(0x8d95b0).setDepth(2));
-      this.settingValues.push(this.add.bitmapText(626, 49 + i * SET_H, 'pxo', '').setOrigin(1, 0).setDepth(2));
+    this.list.forEach((_, i) => {
+      this.settingLabels.push(this.add.bitmapText(354, 52 + i * this.setH, 'sm', '').setTint(0x8d95b0).setDepth(2));
+      this.settingValues.push(this.add.bitmapText(626, 49 + i * this.setH, 'pxo', '').setOrigin(1, 0).setDepth(2));
     });
     this.bar = new HintBar(this);
     this.joinText = this.add.bitmapText(8, 330, 'sm', '').setTint(0x8d95b0);
-    this.status = this.add.bitmapText(354, 48 + SETTINGS.length * SET_H + 1, 'smo', '').setTint(0xea4a4a).setDepth(2);
+    this.status = this.add.bitmapText(354, 48 + this.list.length * this.setH + 1, 'smo', '').setTint(0xea4a4a).setDepth(2);
     this.preview = this.add.image(490, 291, '__DEFAULT').setDepth(1);
     this.blurb = this.add.bitmapText(344, 330, 'sm', '').setTint(0x8d95b0);
     this.refreshPreviews();
@@ -135,11 +149,11 @@ export class LobbyScene extends Phaser.Scene {
   }
 
   private get rows(): number {
-    return MAX_SLOTS + SETTINGS.length;
+    return MAX_SLOTS + this.list.length;
   }
 
   private setting(): Setting | null {
-    return this.row >= MAX_SLOTS ? SETTINGS[this.row - MAX_SLOTS] : null;
+    return this.row >= MAX_SLOTS ? this.list[this.row - MAX_SLOTS] : null;
   }
 
   private refreshPreviews(): void {
@@ -320,6 +334,12 @@ export class LobbyScene extends Phaser.Scene {
       case 'powers':
         c.heroPowers = !c.heroPowers;
         return true;
+      case 'record': {
+        const dev = this.registry.get('dev') as DevHooks | undefined;
+        if (!dev?.setArmed) return false;
+        this.record = !this.record;
+        return true;
+      }
       case 'fall':
         c.fallDeath = !c.fallDeath;
         // one preference: the Settings menu's FALL DEATH (Quick Match) follows Match Setup and vice versa
@@ -345,6 +365,7 @@ export class LobbyScene extends Phaser.Scene {
     saveLobby(this.cfg);
     audio.play('uiOk');
     const setup = lobbyToMatch(cfg, Math.floor(Math.random() * 1e9));
+    if ((this.registry.get('dev') as DevHooks | undefined)?.setArmed) setup.record = this.record;
     if (simulate) {
       const input = window.prompt('Simulation speed multiplier (1 or higher)', '4');
       if (input === null) return;
@@ -425,16 +446,17 @@ export class LobbyScene extends Phaser.Scene {
       chaos: ['CHAOS CARDS', c.chaos ? 'ON' : 'OFF'],
       powers: ['HERO POWER-UPS', c.heroPowers && c.mode !== 'gungame' ? 'ON' : 'OFF'],
       fall: ['FALL DEATH', c.fallDeath ? 'ON' : 'OFF (THROWN BACK)'],
+      record: ['RECORD CLIPS', this.record ? 'ON' : 'OFF'],
       start: ['', '>> START MATCH <<'],
       controls: ['', 'CONTROLS...'],
       simulate: ['', 'SIMULATE MATCH...'],
       share: ['', 'SHARE LINK (COPY)'],
     };
-    panel(g, 344, 38, 292, SETTINGS.length * SET_H + 19, hexToNum(P.purple1), this.setting() !== null);
-    SETTINGS.forEach((st, i) => {
+    panel(g, 344, 38, 292, this.list.length * this.setH + 19, hexToNum(P.purple1), this.setting() !== null);
+    this.list.forEach((st, i) => {
       const sel = this.row === MAX_SLOTS + i;
-      const y = 50 + i * SET_H;
-      if (sel) rowBar(g, 346, y - 3, 288, 15, blink);
+      const y = 50 + i * this.setH;
+      if (sel) rowBar(g, 346, y - 3, 288, Math.min(15, this.setH + 1), blink);
       const [label, value] = vals[st];
       const label_ = this.settingLabels[i];
       const val = this.settingValues[i];

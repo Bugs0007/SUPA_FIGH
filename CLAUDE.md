@@ -229,3 +229,14 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 ---
 
 **These guidelines are working if:** fewer unnecessary changes in diffs, fewer rewrites due to overcomplication, and clarifying questions come before implementation rather than after mistakes.
+
+## Writing style for explanations (priority)
+
+Write every explanation in ASD-STE100 (Simplified Technical English).
+
+- Use short sentences. Use one idea in each sentence.
+- Use active voice and simple present tense.
+- Use simple words. Use one word for one meaning. Use the same name for the same thing every time.
+- Do not use idioms, slang, or phrasal verbs with many meanings.
+- Use numbered steps for procedures.
+- This rule applies to explanations only. Do not change code, commit messages, or file names.

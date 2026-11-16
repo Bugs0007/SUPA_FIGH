@@ -172,7 +172,6 @@ export function renderMusic(): Stereo {
   for (let bar = 1; bar <= BARS; bar++) {
     const ch = PROG[bar];
     const intro = bar <= 2;
-    const secA = bar >= 3 && bar <= 6;
     const secB = bar >= 7 && bar <= 9;
     const secC = bar >= 10 && bar <= 14;
     const outro = bar >= 15;
@@ -278,3 +277,8 @@ export function renderMusic(): Stereo {
 /** single hits reused by the SFX layer in audio.ts */
 export const hits = { kick, snare, crash };
 export { noise, tone, add, mtof };
+/** reseed the shared noise generator and expose the hat voice (battle music renderer, scripts/shorts/battleMusic.ts) */
+export const reseed = (n: number): void => {
+  seed = n;
+};
+export { hat };

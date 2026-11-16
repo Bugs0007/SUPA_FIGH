@@ -1,6 +1,7 @@
 /// <reference types="vitest" />
 import { readFileSync } from 'node:fs';
 import { defineConfig, loadEnv } from 'vite';
+import { clipsDevServer } from './scripts/shorts/devServer';
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
 
@@ -8,6 +9,7 @@ const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 
 // variable of the Vercel project (or in a .env file) before building. Empty = the button explains that no online server
 // is set up. See docs/ONLINE.md.
 export default defineConfig(({ mode }) => ({
+  plugins: [clipsDevServer()],
   // Relative base so the static build works from any sub-path (GitHub Pages, Netlify, itch).
   base: './',
   resolve: { extensions: ['.mjs', '.mts', '.ts', '.tsx', '.js', '.jsx', '.json'] },

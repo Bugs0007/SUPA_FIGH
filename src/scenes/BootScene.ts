@@ -28,6 +28,19 @@ export class BootScene extends Phaser.Scene {
       this.scene.start('lobby', { shared });
       return;
     }
-    this.scene.start(target && ['match', 'art', 'lobby', 'fighters', 'controls', 'creator', 'settings'].includes(target) ? target : 'title');
+    const next = target && ['match', 'art', 'lobby', 'fighters', 'controls', 'creator', 'settings'].includes(target) ? target : 'title';
+    // dev builds: wait for the dev tools (clip recorder / ?clip= replay) to load first
+    const dev = this.registry.get('devReady') as Promise<unknown> | undefined;
+    if (dev) {
+      dev.then(
+        () => this.scene.start(next),
+        (e) => {
+          console.error('dev tools failed to load', e);
+          this.scene.start(next);
+        },
+      );
+      return;
+    }
+    this.scene.start(next);
   }
 }

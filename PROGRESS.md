@@ -414,3 +414,52 @@ Setup: `npm run host` on a laptop (ideally on Ethernet); note the printed addres
 - [x] D108: Luffy grapple range +25%, hold/release selection through near/far ladders and platforms in any direction, visible selection marker, automatic pull and repress cancellation; bots and LAN snapshots covered.
 
 - [x] D109: Random map choice in Match Setup and LAN rooms, seeded shuffled arena rotation each round, synchronized restoration / prediction, and browser navigation coverage.
+
+## Clip recorder (dev only)
+
+Records a live match (bots only or with humans, any map, any heroes) as exact data for YouTube Shorts, and replays it
+in trailer mode. Code: `src/dev/clipRecorder.ts`, loaded only by a dynamic import in `main.ts` behind
+`import.meta.env.DEV || VITE_CLIP_RECORDER === '1'`. A production build has none of it.
+
+- Record: `npm run dev`, then press **F9** in a match (F9 again stops and saves), or arm it from the start with
+  `?rec=1`, e.g. `/?scene=match&humans=0&bots=3&heroes=naruto,goku,luffy&map=alien&seed=7&rec=1&speed=4`.
+  Armed = every round from tick 0. A red REC dot shows while recording (never in trailer mode).
+- Saved on each round end (and on F9 stop) to the gitignored `clips/` folder through the dev-server plugin in
+  `vite.config.ts` (`POST /__clips`), else as a browser download. Name: `brawlkai-clip-<map>-<hero1>-vs-<hero2>-seed<seed>-r<round>.json`.
+- File (`version: 1`): `config` (exact MatchConfig) + `start` (exact Match snapshot where recording began, D70) +
+  per-tick intents of every world fighter (players and Naruto's clone slots, full precision, run-length encoded),
+  `setup` / `roster` (map, seed, mode, rules, heroes, looks, human or bot, difficulty, personality, bot seed, start
+  forms, modifiers, spawn rate, orbs, falldeath, timer), `result` (winner, scores, final tick), `highlights`, `track`
+  (fighters every 6 ticks), optional `cam` (trailer cam keys).
+- Replay: `/?scene=match&trailer=1&clip=<name or /path.json>&timer=1`. Driven frame by frame with the unchanged
+  `window.__TRAILER__` API like a shot (`info().frames` covers the clip's slow-mo); `window.__CLIP__.status().replay`
+  gives the tick, `done`, the expected result and the replayed result.
+- Checks: `npx vitest run tests/unit/clip.test.ts` (botsim match -> JSON -> replay: same events, winner, final tick);
+  `npm run check:no-recorder` (production build, fails if the recorder's marker is in `dist/`).
+
+### Shorts and landscape videos (from clips)
+
+- In-game switches (dev builds only, never in LAN matches): pause menu **REC CLIPS: ON/OFF** (on = records from now on,
+  mid-round is fine; off = stops and saves the running clip, like F9) and Match Setup **RECORD CLIPS** (starts the match
+  armed, every round from tick 0, passed as `MatchSceneData.record`). F9 and `?rec=1` work as before.
+- `npm run videos -- [clip names... | --all] [--formats short,landscape] [--out clips/videos] [--url http://localhost:5173] [--from <tick>] [--to <tick>] [--scale 1.5] [--tail 90] [--force]`
+  (needs `npm run dev`). Default = both formats. Replays each clip in trailer mode, 60 fps H.264 + AAC with the clip's
+  sound effects (`scripts/shorts/audio.ts`, no music), `-movflags +faststart`. Existing mp4s are skipped unless `--force`.
+  - `short`: `&portrait=1`. The camera follows the closest pair of fighters that are still alive (the last one alone;
+    hysteresis: a pair is held >= 1 s and replaced only by a pair 25% closer, or when one of them dies; zoom is clamped
+    to the cam key's `fit` range, so others may leave the frame). Crops the centre 9:16 strip -> 1080x1920.
+  - `landscape`: the normal trailer camera (all fighters, fit, kill cine) -> 1920x1080 (smooth downscale from the capture).
+  - Output in `clips/videos/`: `<clip>.short.mp4`, `<clip>.landscape.mp4`, a poster `<clip>.<format>.jpg` (frame just after
+    the first kill, else the middle) and `index.json` (per clip: map, heroes, round, ticks, winner, createdAt, highlight
+    counts, videos[{format,file,poster,seconds,bytes}]).
+  - `--scale` sets the capture size (viewport 1920x1080 x scale; default 1.5 = 2880x1620; 2 = 3840x2160 needs a GPU that takes that canvas size).
+- `npm run shorts -- ...` = `npm run videos -- --formats short ...` (output now also goes to `clips/videos/`; old `clips/shorts/` files are untouched).
+- Auto-render: when the dev server saves a clip (`POST /__clips`) it queues a background render of both formats
+  (`node scripts/shorts/render.mjs <clip> --formats short,landscape`, one at a time, log lines prefixed `[clips]` in the vite
+  console; a failed render is logged and the queue goes on). The recorder toast says "rendering, see /__videos/".
+  Turn it off with the environment variable `CLIP_AUTORENDER=0`. Code: `scripts/shorts/devServer.ts` (`apply: 'serve'` only).
+- Preview page: `http://localhost:5173/__videos/` (`scripts/shorts/preview.html`): clips newest first, Short and Landscape
+  players side by side, Download links, All / Shorts / Landscape filter, "rendering..." for queued clips. Also
+  `/__videos/status.json` (queue state), `/__videos/index.json`, `/__videos/files/<name>` (HTTP Range supported).
+- `npm run vertical -- <input.mp4> [out.mp4]`: ffmpeg centre-crop of any 16:9 video to 1080x1920, audio kept.
+- Limit: in the Short the focus pair is framed, so a third fighter far away can be out of the frame.
