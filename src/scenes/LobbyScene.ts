@@ -35,6 +35,7 @@ import {
   type LobbyCfg,
 } from './lobby';
 import { hint, HintBar, panel, rowBar } from './kit';
+import { textWidth } from '../art/font';
 import { inputDevice, PAD_NAMES } from '../input/devices';
 import { bindZoom, fighterPreview } from './ui';
 import { bakeMapPreview } from '../art/mapPreview';
@@ -44,6 +45,19 @@ import { openFighterPicker } from './FightersScene';
 const SLOT_COLS = ['kind', 'team', 'skill', 'look', 'form', 'pokemon'] as const;
 const SLOT_COL_X = [36, 118, 162, 214, 268, 306];
 const SLOT_COL_W = [76, 38, 46, 48, 33, 30];
+/** room for text in each slot column (px): up to the next column, the last one up to the rules panel */
+const SLOT_TEXT_W = SLOT_COL_X.map((x, i) => (SLOT_COL_X[i + 1] ?? 342) - x - 8);
+/** a hero name that fits its column: the full name, else its last word, else its first word, else cut */
+function fitName(name: string, col: number): string {
+  const max = SLOT_TEXT_W[col];
+  const fits = (t: string) => textWidth(t, 'smo') <= max;
+  if (fits(name)) return name;
+  const words = name.split(' ');
+  for (const w of [words[words.length - 1], words[0]]) if (fits(w)) return w;
+  let t = name;
+  while (t.length > 1 && !fits(t)) t = t.slice(0, -1);
+  return t.trimEnd();
+}
 const SETTINGS = ['map', 'mode', 'length', 'sudden', 'ff', 'weapons', 'chaos', 'powers', 'fall', 'start', 'controls', 'simulate', 'share'] as const;
 type Setting = (typeof SETTINGS)[number] | 'record';
 /** rules panel row pitch (px): 13 rows still clear the map preview below (the dev-only 14th row tightens it to 14) */
@@ -418,13 +432,13 @@ export class LobbyScene extends Phaser.Scene {
       kind.setText(SLOT_KIND_LABELS[s.kind]).setTint(s.kind.startsWith('pad') && !connectedPads()[Number(s.kind.slice(3))] ? 0xc08060 : dim);
       team.setText(s.kind === 'empty' ? '' : TEAM_NAMES[s.team]).setTint(s.team > 0 ? hexToNum(TEAM_COLORS[s.team]) : 0xc3c9dc);
       skill.setText(s.kind === 'bot' ? s.difficulty.toUpperCase() : '').setTint(0xc3c9dc);
-      look.setText(s.kind === 'empty' ? '' : s.hero ? (HEROES[s.hero]?.name ?? 'EDIT...') : 'EDIT...').setTint(s.hero ? hexToNum(P.orange) : 0x8d95b0);
+      look.setText(s.kind === 'empty' ? '' : s.hero ? fitName(HEROES[s.hero]?.name ?? 'EDIT...', 3) : 'EDIT...').setTint(s.hero ? hexToNum(P.orange) : 0x8d95b0);
       const lv = slotStartForm(s);
       const abilityHero = s.hero || s.abilityHero || '';
       const major = abilityHero === 'ash' ? pokemonStage(pokemonSpecies(s.pokemon), lv).special : undefined;
       const formLabel = major === 'mega' ? 'MEGA' : major === 'bond' ? 'BOND' : lv ? `FORM ${lv}` : 'BASE';
       form.setText(s.kind === 'empty' || !abilityHero ? '' : formLabel).setTint(lv ? hexToNum(P.yellow) : 0xc3c9dc);
-      partners.setText(s.kind !== 'empty' && s.hero === 'ash' ? pokemonTeam(s.pokemonTeam, pokemonSpecies(s.pokemon)).length + '/8' : abilityHero ? (HEROES[abilityHero]?.name ?? 'SET') : 'PICK')
+      partners.setText(s.kind === 'empty' ? '' : s.hero === 'ash' ? pokemonTeam(s.pokemonTeam, pokemonSpecies(s.pokemon)).length + '/8' : abilityHero ? fitName(HEROES[abilityHero]?.name ?? 'SET', 5) : 'PICK')
         .setTint(s.hero === 'ash' || abilityHero ? 0xffdc69 : 0x5a5668);
       if (sel) {
         g.lineStyle(1, blink ? 0xffffff : 0xf8c840, 1).strokeRect(SLOT_COL_X[this.col] - 3.5, y + 2.5, SLOT_COL_W[this.col], 14);

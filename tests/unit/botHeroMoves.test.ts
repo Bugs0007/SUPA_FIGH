@@ -75,6 +75,6 @@ describe('bot round restarts', () => {
     a.y = a.py = b.y = b.py = 27 * TILE;
     const bots = [new BotController(() => w, 0, { difficulty: 'hard', seed: 1 }), new BotController(() => w, 1, { difficulty: 'hard', seed: 2 })];
     for (let t = 0; t < 60 * 10; t++) w.step(bots.map((x) => x.poll()));
-    expect(Math.min(a.hp, b.hp)).toBeLessThan(100);
+    expect(Math.min(a.hp, b.hp)).toBeLessThan(a.maxHp);
   });
 });

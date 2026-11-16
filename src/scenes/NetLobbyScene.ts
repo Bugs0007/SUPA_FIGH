@@ -28,7 +28,7 @@ export interface NetLobbyData {
   client?: NetClient;
 }
 
-type Phase = 'connecting' | 'error' | 'rooms' | 'room';
+type Phase = 'connecting' | 'error' | 'rooms' | 'room' | 'soon';
 type RowId = 'map' | 'mode' | 'length' | 'bots' | 'skill' | 'botHeroes' | 'ff' | 'weapons' | 'chaos' | 'powers' | 'fall' | 'p1' | 'f1' | 't1' | 'p2' | 'f2' | 't2' | 'ready' | 'start' | 'leave';
 
 const SETTING_ROWS: RowId[] = ['map', 'mode', 'length', 'bots', 'skill', 'botHeroes', 'ff', 'weapons', 'chaos', 'powers', 'fall'];
@@ -176,6 +176,9 @@ export class NetLobbyScene extends Phaser.Scene {
       this.attach();
       this.phase = this.client.room ? 'room' : 'rooms';
       if (this.phase === 'rooms') this.pollRooms();
+    } else if (this.role === 'online' || this.role === 'host') {
+      // public build: online play and hosting are not ready yet (JOIN GAME still works for LAN tests)
+      this.phase = 'soon';
     } else {
       void this.connect();
     }
@@ -298,7 +301,7 @@ export class NetLobbyScene extends Phaser.Scene {
   }
 
   private isHostSafe(): boolean {
-    return !this.client.room || this.isHost;
+    return !this.client?.room || this.isHost;
   }
 
   private get isHost(): boolean {
@@ -412,6 +415,10 @@ export class NetLobbyScene extends Phaser.Scene {
   }
 
   private handleInput(): void {
+    if (this.phase === 'soon') {
+      if (menu.back() || menu.confirm()) this.leave();
+      return;
+    }
     if (this.phase === 'connecting') {
       if (menu.back()) this.leave();
       return;
@@ -505,6 +512,13 @@ export class NetLobbyScene extends Phaser.Scene {
       this.lines[3].setText(this.wakeTry > 0 ? `WAKING THE SERVER${dots}  (${this.wakeTry}/${WAKE_TRIES - 1})` : 'CONNECTING' + dots).setTint(0xffffff);
       this.lines[4].setText(clip(this.url, 40)).setTint(0x8d95b0);
       this.bar.set([hint.back('CANCEL')]);
+    } else if (this.phase === 'soon') {
+      this.title.setText(this.role === 'host' ? 'HOST GAME' : 'PLAY ONLINE');
+      this.sub.setText('');
+      this.lines[3].setText('UNDER DEVELOPMENT').setTint(0xf8c840);
+      this.lines[5].setText('THIS MODE IS COMING IN A FUTURE UPDATE').setTint(0xffffff);
+      this.lines[6].setText('PLAY QUICK MATCH OR MATCH SETUP FOR NOW').setTint(0x8d95b0);
+      this.bar.set([hint.back('BACK')]);
     } else if (this.phase === 'error') this.renderError();
     else if (this.phase === 'rooms') this.renderRooms(g);
     else this.renderRoom(g);

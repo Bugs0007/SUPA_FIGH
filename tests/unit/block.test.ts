@@ -3,7 +3,7 @@ import { BotController } from '../../src/ai/bot';
 import { BOT_FIGHT } from '../../src/ai/botData';
 import { applyHit, heavyOnGuard } from '../../src/sim/combat';
 import { HEROES } from '../../src/sim/data/heroes';
-import { BLOCK, DT } from '../../src/sim/constants';
+import { BLOCK, DT, MAX_HP } from '../../src/sim/constants';
 import { SLOT } from '../../src/sim/data/weapons';
 import type { SimEvent } from '../../src/sim/events';
 import type { FighterSpawn } from '../../src/sim/fighter';
@@ -94,7 +94,7 @@ describe('blocking (hold BLOCK)', () => {
     const ev = step(w, 20, { block: true, attack: true });
     expect(a.state).toBe('block');
     expect(ev.some((e) => e.t === 'swing' || e.t === 'hit')).toBe(false);
-    expect(b.hp).toBe(100);
+    expect(b.hp).toBe(MAX_HP);
   });
 
   it('a swing still in its windup is cancelled into the guard (no hit)', () => {
@@ -107,7 +107,7 @@ describe('blocking (hold BLOCK)', () => {
     const ev = step(w, 3, { block: true });
     expect(a.state).toBe('block');
     ev.push(...step(w, 20, { block: true }));
-    expect(b.hp).toBe(100);
+    expect(b.hp).toBe(MAX_HP);
     expect(ev.some((e) => e.t === 'hit')).toBe(false);
   });
 
@@ -156,7 +156,7 @@ describe('blocking (hold BLOCK)', () => {
     expect(ev.some((e) => e.t === 'hit' && e.victim === 1)).toBe(false);
     const blk = ev.find((e) => e.t === 'block');
     expect(blk).toMatchObject({ t: 'block', victim: 1, attacker: 0, chip: 0.6 });
-    expect(b.hp).toBeCloseTo(100 - 4 * BLOCK.chip, 5);
+    expect(b.hp).toBeCloseTo(MAX_HP - 4 * BLOCK.chip, 5);
     expect(b.guard).toBeLessThan(BLOCK.max);
     expect(b.state).toBe('block');
     expect(a.state).not.toBe('flinch');
@@ -176,7 +176,7 @@ describe('blocking (hold BLOCK)', () => {
     expect(b.state).toBe('block');
     expect(vy).toBeGreaterThanOrEqual(0);
     expect(b.vx).toBeGreaterThanOrEqual(0); // pushed away from A (to the right), never pulled in
-    expect(Math.abs(100 - b.hp - 9 * BLOCK.chip)).toBeLessThanOrEqual(0.051); // (chip is rounded to 0.1)
+    expect(Math.abs(MAX_HP - b.hp - 9 * BLOCK.chip)).toBeLessThanOrEqual(0.051); // (chip is rounded to 0.1)
     expect(BLOCK.max - b.guard).toBeCloseTo(9 * BLOCK.costKick, 1);
     expect(stun).toBeGreaterThan(BLOCK.stunBase);
     expect(stun).toBeLessThanOrEqual(BLOCK.stunBase + 9 * BLOCK.stunPerDamage);
@@ -196,7 +196,7 @@ describe('blocking (hold BLOCK)', () => {
     const ev = step(w, 12, { attack: true }, { block: true, moveX: 1 });
     expect(ev.some((e) => e.t === 'block')).toBe(false);
     expect(ev.some((e) => e.t === 'hit' && e.victim === 1)).toBe(true);
-    expect(b.hp).toBe(96);
+    expect(b.hp).toBe(MAX_HP - 4);
   });
 
   it('an empty guard meter breaks: the hit lands in full, 1.2 s stun, meter refills to 50', () => {
@@ -206,7 +206,7 @@ describe('blocking (hold BLOCK)', () => {
     b.guard = 5;
     const ev = step(w, 14, { kick: true }, { block: true });
     expect(ev.some((e) => e.t === 'guardBreak' && e.victim === 1)).toBe(true);
-    expect(b.hp).toBe(91); // the full 9 of the kick
+    expect(b.hp).toBe(MAX_HP - 9); // the full 9 of the kick
     expect(b.state).toBe('flinch');
     expect(b.flinchTime).toBe(BLOCK.breakStun);
     expect(b.guard).toBeGreaterThanOrEqual(BLOCK.breakRefill);
@@ -251,7 +251,7 @@ describe('blocking (hold BLOCK)', () => {
     }
     expect(ev.find((e) => e.t === 'parry')).toMatchObject({ victim: 1, attacker: 0 });
     expect(ev.some((e) => e.t === 'block' || (e.t === 'hit' && e.victim === 1))).toBe(false);
-    expect(b.hp).toBe(100);
+    expect(b.hp).toBe(MAX_HP);
     expect(b.guard).toBe(BLOCK.max);
     expect(staggered).toBe(BLOCK.parryStagger);
   });
@@ -289,9 +289,9 @@ describe('blocking (hold BLOCK)', () => {
     const [a, b] = w.fighters;
     guardUp(w);
     applyHit(w, b, { damage: 5, kbX: 0, kbY: 0, attacker: 0, weapon: 'fire', kind: 'fire', ignoreInvuln: true });
-    expect(b.hp).toBe(95);
+    expect(b.hp).toBe(MAX_HP - 5);
     applyHit(w, b, { damage: 3, kbX: 0, kbY: 0, attacker: -1, weapon: 'suddendeath', kind: 'drain', ignoreInvuln: true });
-    expect(b.hp).toBe(92);
+    expect(b.hp).toBe(MAX_HP - 8);
     expect(b.state).toBe('block');
     expect(b.guard).toBe(BLOCK.max);
     a.x = a.px = 104;
@@ -333,7 +333,7 @@ describe('blocking (hold BLOCK)', () => {
     const blk = ev.find((e) => e.t === 'block');
     expect(blk).toBeDefined();
     expect(ev.some((e) => e.t === 'hit' && e.victim === 1)).toBe(false);
-    expect(b.hp).toBeCloseTo(100 - HEROES.sasuke.base.dash!.damage * BLOCK.chipHeavy, 5);
+    expect(b.hp).toBeCloseTo(MAX_HP - HEROES.sasuke.base.dash!.damage * BLOCK.chipHeavy, 5);
     expect(b.state).toBe('block');
     expect(heavyOnGuard({ kind: 'melee', weapon: 'chidori' })).toBe(true);
     expect(heavyOnGuard({ kind: 'bullet', weapon: 'goku:second' })).toBe(true);
@@ -354,7 +354,7 @@ describe('blocking (hold BLOCK)', () => {
     ev.push(...step(w, 30, {}, { block: true }));
     expect(ev.some((e) => e.t === 'block' && e.victim === 1)).toBe(true);
     expect(ev.some((e) => e.t === 'hit' && e.victim === 1)).toBe(false);
-    expect(b.hp).toBeGreaterThan(97);
+    expect(b.hp).toBeGreaterThan(MAX_HP - 3);
     expect(b.state).toBe('block');
     expect(w.bullets.some((x) => x.active)).toBe(false);
     // B turns its back (still guarding): the next one goes through
@@ -363,7 +363,7 @@ describe('blocking (hold BLOCK)', () => {
     ev.push(...step(w, 20, { attack: true }, { block: true, moveX: 1 }));
     ev.push(...step(w, 30, {}, { block: true, moveX: 1 }));
     expect(ev.some((e) => e.t === 'hit' && e.victim === 1 && e.kind === 'bullet')).toBe(true);
-    expect(b.hp).toBeLessThan(90);
+    expect(b.hp).toBeLessThan(MAX_HP - 10);
   });
 
   it('bots guard now and then, always briefly (they never turtle)', () => {

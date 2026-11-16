@@ -23,8 +23,6 @@ import { hint, HintBar } from './kit';
 import { PLAYER_COLORS, Puppet } from './ui';
 import { textWidth } from '../art/font';
 import { bakeMapPreview } from '../art/mapPreview';
-/** the maker's portfolio (the ABOUT THE CREATOR button) */
-export const CREDIT_URL = 'https://bhagath.vercel.app';
 const DIFF_ORDER = ['easy', 'normal', 'hard', 'expert'] as const;
 const BUTTONS = [
   { label: 'QUICK MATCH', action: 'quick' },
@@ -35,7 +33,6 @@ const BUTTONS = [
   { label: 'JOIN GAME', action: 'join' },
   { label: 'CONTROLS', action: 'controls' },
   { label: 'SETTINGS', action: 'settings' },
-  { label: 'ABOUT THE CREATOR', action: 'about' },
 ] as const;
 type ButtonAction = (typeof BUTTONS)[number]['action'];
 /** Focus order (Up/Down). Left/Right changes the value; on the button row it picks a button. */
@@ -317,8 +314,6 @@ export class TitleScene extends Phaser.Scene {
     }
     else if (action === 'lobby')
       this.scene.start('lobby');
-    else if (action === 'about')
-      window.open(CREDIT_URL, '_blank', 'noopener,noreferrer');
     else if (action === 'fighters')
       this.scene.start('fighters', { hero: 'naruto' });
     else if (action === 'host' || action === 'join' || action === 'online')

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { BotController } from '../../src/ai/bot';
 import { DEFAULT_ROOM_CONFIG, sanitizeConfig } from '../../src/net/protocol';
-import { DT, FIGHTER_H, THROW_IN, TILE } from '../../src/sim/constants';
+import { DT, FIGHTER_H, MAX_HP, THROW_IN, TILE } from '../../src/sim/constants';
 import type { SimEvent } from '../../src/sim/events';
 import { dropColumn, fallKills, throwInSpot } from '../../src/sim/fall';
 import type { FighterSpawn } from '../../src/sim/fighter';
@@ -93,7 +93,7 @@ describe('fall death OFF: thrown back in', () => {
     expect(Math.abs(col - 15)).toBeLessThanOrEqual(3);
     expect(f.vy).toBeGreaterThan(0);
     expect(f.state).toBe('flinch');
-    expect(f.hp).toBe(100 - THROW_IN.damage);
+    expect(f.hp).toBe(MAX_HP - THROW_IN.damage);
     expect(f.invuln).toBeGreaterThan(THROW_IN.invuln - 0.05);
     expect(ev).toMatchObject({ f: 0, x: f.x, y: f.y, damage: THROW_IN.damage, attacker: -1 });
     expect(ev.fromY).toBe(w.map.pxH); // exit point clamped onto the map's bottom edge

@@ -98,7 +98,7 @@ describe('chaos modifiers', () => {
     a.hp = 50;
     a.invuln = b.invuln = 0;
     applyHit(w, b, { damage: 10, kbX: 0, kbY: 0, attacker: a.id, weapon: 'pistol', kind: 'bullet' });
-    expect(b.hp).toBe(70);
+    expect(b.hp).toBe(b.maxHp - 30);
     expect(a.hp).toBe(65);
   });
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { TILE } from '../../src/sim/constants';
+import { TRAINER_HP } from '../../src/sim/data/pokemon';
 import { FORM_HP, GENERIC_DURATION, HEROES, POWER_ORB, heroAttackLabel, maxLevel, superFistFor } from '../../src/sim/data/heroes';
 import { SLOT, WEAPONS, weaponDef } from '../../src/sim/data/weapons';
 import type { Fighter, FighterSpawn } from '../../src/sim/fighter';
@@ -108,7 +109,7 @@ describe('hero data', () => {
       expect(h.stats.speed).toBeGreaterThanOrEqual(0.95);
       expect(h.stats.speed).toBeLessThanOrEqual(1.08);
       if (h.id === 'ash') {
-        expect(h.stats.hp).toBe(12);
+        expect(h.stats.hp).toBe(TRAINER_HP);
         continue;
       }
       expect(h.stats.hp).toBeGreaterThanOrEqual(95);
@@ -178,21 +179,22 @@ describe('transformations (power orbs)', () => {
   it('damage goes into the form health first; the form wears off at zero, extra damage reaches hp', () => {
     const w = heroWorld('goku');
     const f = w.fighters[0];
-    levelUp(w, f, 2); // 60 form hp
+    levelUp(w, f, 2); // 60 form hp (scaled by the health multiplier)
+    const k = FORM_HP / 30;
     const hit = (dmg: number) => applyHit(w, f, { damage: dmg, kbX: 0, kbY: 0, attacker: 1, weapon: 'fists', kind: 'melee' });
-    hit(20);
-    expect(f.formHp).toBe(40);
+    hit(20 * k);
+    expect(f.formHp).toBe(40 * k);
     expect(f.hp).toBe(f.maxHp);
     expect(formLayers(f)).toBe(2);
     f.invuln = 0;
-    hit(25);
-    expect(f.formHp).toBe(15);
+    hit(25 * k);
+    expect(f.formHp).toBe(15 * k);
     expect(formLayers(f)).toBe(1);
     f.invuln = 0;
-    hit(30); // 15 absorbed, 15 left over
+    hit(30 * k); // 15 absorbed, 15 left over
     expect(f.power).toBe('');
     expect(f.powerLevel).toBe(0);
-    expect(f.hp).toBe(f.maxHp - 15);
+    expect(f.hp).toBe(f.maxHp - 15 * k);
   });
 
   it('falls, water and sudden-death drain bypass the form health', () => {

@@ -42,7 +42,7 @@ describe('Sasuke', () => {
     const events = press(w, { ability: true }, 50);
     const hits = events.filter(e => e.t === 'hit' && e.weapon === 'chidori');
     expect(hits).toHaveLength(1);
-    expect(target.hp).toBeLessThan(100);
+    expect(target.hp).toBeLessThan(target.maxHp);
     expect(f.x).toBeGreaterThan(90);
     expect(f.baseUsed).toBe(1);
     expect(heroAttackLabel('chidori')).toBe('CHIDORI');
@@ -65,7 +65,7 @@ describe('Sasuke', () => {
     expect(launches).toBe(1);
     expect(f.secondCd).toBeCloseTo(HEROES.sasuke.second.cooldown - 69 / 60, 5);
     expect(seen.some(e => e.t === 'hit' && e.weapon === 'sasuke:second')).toBe(true);
-    expect(target.hp).toBeLessThan(90);
+    expect(target.hp).toBeLessThan(target.maxHp - 10);
     press(w, { kick: true }, 40);
     expect(w.bullets.filter(b => b.active && b.weapon === 'sasuke:second')).toHaveLength(0);
   });

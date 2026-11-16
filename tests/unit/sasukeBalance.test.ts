@@ -53,7 +53,7 @@ describe('Chidori stuns', () => {
     let hitAt = -1;
     for (let i = 0; i < 40 && hitAt < 0; i++) {
       press(w, i === 0 ? { ability: true } : {}, 1);
-      if (victim.hp < 100) hitAt = w.time;
+      if (victim.hp < victim.maxHp) hitAt = w.time;
     }
     expect(victim.state).toBe('flinch');
     expect(victim.flinchTime).toBe(1);
@@ -107,7 +107,7 @@ describe('Chidori stuns', () => {
       stunned.slice(0, expected).forEach((s) => expect(s).toBe(true));
       expect(events.filter((e) => e.t === 'arc')).toHaveLength(expected);
       // the further ones are untouched
-      w.fighters.slice(2 + expected).forEach((f) => expect(f.hp).toBe(100));
+      w.fighters.slice(2 + expected).forEach((f) => expect(f.hp).toBe(f.maxHp));
     });
   }
 
@@ -116,7 +116,7 @@ describe('Chidori stuns', () => {
     press(w, { ability: true }, 45);
     expect(w.fighters[1].state).toBe('flinch'); // an enemy
     expect(w.fighters[2].state).not.toBe('flinch'); // a teammate of Sasuke
-    expect(w.fighters[2].hp).toBe(100);
+    expect(w.fighters[2].hp).toBe(w.fighters[2].maxHp);
     expect(w.fighters[3].state).toBe('flinch'); // another enemy, arced to
   });
 });
