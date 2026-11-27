@@ -6,6 +6,7 @@ import { drawBlackCloverBody, drawBlackCloverHead } from './blackCloverArt';
 import { drawBleachBody, drawBleachHead } from './bleachArt';
 import { drawOnePieceBody, drawOnePieceHead } from './onePieceArt';
 import { drawVegetaBody, drawVegetaHead } from './vegetaArt';
+import { drawJirenBody, drawJirenHead, JIREN_ARM_PATHS, JIREN_HEAD_FRAMES, JIREN_POSE_OVERRIDES, jirenArmColor, jirenMeta, jirenTallPose, paintJirenPalm } from './jirenArt';
 import { drawAshBody, drawAshHead } from './ashArt';
 
 // Modular fighter art. Per appearance we bake three sheets:
@@ -214,9 +215,10 @@ function buildPoses(): Pose[] {
 }
 
 const POSES = buildPoses();
+/** Jiren keeps the frame indices: his own stoic poses, and a taller chest on every other pose (jirenArt.ts). */
+const JIREN_POSES = POSES.map((p, i) => JIREN_POSE_OVERRIDES[i] ?? jirenTallPose(p));
 
-/** Frame metadata, shared by every appearance. */
-export const FRAME_META: FrameMeta[] = POSES.map((p) => {
+function metaOf(p: Pose): FrameMeta {
   const top = p.hipY - p.torsoH;
   const special = p.special === 'roll';
   const [frontX, frontY, rearX, rearY] = p.shoulders ?? [0, 0, -(p.shoulderSpan ?? 1), 0];
@@ -231,7 +233,14 @@ export const FRAME_META: FrameMeta[] = POSES.map((p) => {
     hideHead: special,
     hideArms: special,
   };
-});
+}
+
+/** Frame metadata, shared by every appearance. */
+export const FRAME_META: FrameMeta[] = POSES.map(metaOf);
+/** Jiren's frame metadata: his own poses, shoulders in profile. */
+export const JIREN_FRAME_META: FrameMeta[] = JIREN_POSES.map((p) => jirenMeta(metaOf(p)));
+/** Jiren's extra arm frames (open palm, braced arm, fist at the hip), after the guard arms. */
+export const JIREN_ARM = { PALM: ARM_ANGLES * ARM_LENGTHS.length + 2, BRACE: ARM_ANGLES * ARM_LENGTHS.length + 3, HIP: ARM_ANGLES * ARM_LENGTHS.length + 4 } as const;
 
 // ------------------------------------------------------------------ drawing
 
@@ -417,6 +426,7 @@ function heroBody(pc: PixelCanvas, ox: number, oy: number, p: Pose, a: Appearanc
       pc.set(ox + l.fx + 1, oy + l.fy - 1, a.skin);
     }
   } else if (a.design === 'vegeta') drawVegetaBody(pc, ox, oy, p, a);
+  else if (a.design === 'jiren') drawJirenBody(pc, ox, oy, p, a);
   else if (a.design === 'ash') drawAshBody(pc, ox, oy, p, a);
   else {
     drawOnePieceBody(pc, ox, oy, p, a);
@@ -443,8 +453,8 @@ function drawBodyFrame(pc: PixelCanvas, ox: number, oy: number, p: Pose, a: Appe
     drawRoll(pc, ox, oy, a);
   } else {
     const shorts = a.legs === 'shorts';
-    if (a.design === 'goku' && a.form === 3) {
-      // The SSJ3 mane reaches the upper back, rather than fitting inside a short haircut.
+    if (a.design === 'goku' && a.hair === 'saiyan3') {
+      // A long saiyan mane reaches the upper back, rather than fitting inside a short haircut (no Goku form uses it now).
       pc.rect(ox + 10 + p.lean, oy + p.hipY - p.torsoH - 3, 4, p.torsoH + 2, a.hairColor);
       pc.line(ox + 11 + p.lean, oy + p.hipY - p.torsoH - 2, ox + 10, oy + p.hipY - 1, shade(a.hairColor, -0.2));
     }
@@ -454,9 +464,11 @@ function drawBodyFrame(pc: PixelCanvas, ox: number, oy: number, p: Pose, a: Appe
       pc.line(ox + 12 + p.lean, oy + p.hipY - p.torsoH + 2, ox + 10 + p.lean, oy + p.hipY - 2, '#8e2038', 2);
       pc.line(ox + 20 + p.lean, oy + p.hipY - p.torsoH + 2, ox + 22 + p.lean, oy + p.hipY - 2, '#8e2038', 2);
     }
-    drawLeg(pc, ox, oy, p.back, shade(a.pantsColor, -0.3), shade(a.shoesColor, -0.3), shorts ? shade(a.skin, -0.2) : undefined);
-    drawTorso(pc, ox, oy, p, a);
-    drawLeg(pc, ox, oy, p.front, a.pantsColor, a.shoesColor, shorts ? a.skin : undefined);
+    if (a.design !== 'jiren') {
+      drawLeg(pc, ox, oy, p.back, shade(a.pantsColor, -0.3), shade(a.shoesColor, -0.3), shorts ? shade(a.skin, -0.2) : undefined);
+      drawTorso(pc, ox, oy, p, a);
+      drawLeg(pc, ox, oy, p.front, a.pantsColor, a.shoesColor, shorts ? a.skin : undefined);
+    }
     heroBody(pc, ox, oy, p, a);
   }
   pc.outline(ox, oy, 32, 32);
@@ -652,7 +664,8 @@ function drawHead(pc: PixelCanvas, ox: number, oy: number, a: Appearance, mode: 
     if (a.design) {
       pc.set(X(9), Y(8), '#fff2de');
       pc.set(X(11), Y(10), shade(a.skin, -0.2));
-      if (!(a.design === 'goku' && a.form === 3)) pc.set(X(10), Y(7), a.design === 'goku' && (a.form ?? 0) > 0 ? shade(a.hairColor, -0.25) : '#39303b');
+      if (!(a.design === 'goku' && a.hair === 'saiyan3')) pc.set(
+X(10), Y(7), a.design === 'goku' && (a.form ?? 0) > 0 ? shade(a.hairColor, -0.25) : '#39303b');
     }
   }
 
@@ -773,6 +786,7 @@ function drawHead(pc: PixelCanvas, ox: number, oy: number, a: Appearance, mode: 
     if (mode === HEAD.NORMAL) pc.rect(X(9), Y(11), 3, 1, '#fffdf2');
   }
   if (a.design === 'vegeta') drawVegetaHead(pc, ox, oy, a);
+  if (a.design === 'jiren') drawJirenHead(pc, ox, oy, a, mode);
   if (a.design === 'ash') drawAshHead(pc, ox, oy);
   drawOnePieceHead(pc, ox, oy, a, mode);
   drawBleachHead(pc, ox, oy, a, mode);
@@ -822,8 +836,9 @@ function paintArm(pc: PixelCanvas, ox: number, oy: number, pts: [number, number]
     if (a.trim && i === len - 2) col = a.trim; // wrist band
     if (a.design === 'vegeta') col = i < len - 2 ? a.topColor : i === len - 2 ? '#bbc2d8' : '#eeebf2';
     if (a.design === 'ash') col = i < sl * 0.5 ? '#edf0e2' : i >= len - 2 && i < len ? '#376547' : a.skin;
+    if (a.design === 'jiren') col = jirenArmColor(i, len, a); // thick red arms, long white glove cuff
     const haki = a.design === 'luffy' && a.form === 3 && i > 1;
-    const thick = haki ? 4 : a.design === 'luffy' && a.form === 2 && i >= len - 2 ? 3 : 2;
+    const thick = haki ? 4 : a.design === 'jiren' ? 3 : a.design === 'luffy' && a.form === 2 && i >= len - 2 ? 3 : 2;
     if (haki) col = i === len - 2 ? '#a92843' : '#201b30';
     const offset = thick > 2 ? 1 : 0;
     for (let sy = 0; sy < thick; sy++) for (let sx = 0; sx < thick; sx++) {
@@ -854,15 +869,16 @@ export function bakeFighter(scene: Phaser.Scene, a: Appearance): FighterTextures
 
   const bodyCols = 5;
   const body = new PixelCanvas(bodyCols * 32, Math.ceil(BODY_FRAMES / bodyCols) * 32);
-  POSES.forEach((p, i) => drawBodyFrame(body, (i % bodyCols) * 32, Math.floor(i / bodyCols) * 32, p, a));
+  (a.design === 'jiren' ? JIREN_POSES : POSES).forEach((p, i) => drawBodyFrame(body, (i % bodyCols) * 32, Math.floor(i / bodyCols) * 32, p, a));
   addFrames(scene.textures.addCanvas(names.body, body.flush())!, BODY_FRAMES, 32, 32, bodyCols);
 
-  const head = new PixelCanvas(48, 16);
-  for (let m = 0; m < 3; m++) {
+  const headFrames = a.design === 'jiren' ? JIREN_HEAD_FRAMES : 3; // (Jiren: + eyes wide, eyes shut)
+  const head = new PixelCanvas(headFrames * 16, 16);
+  for (let m = 0; m < headFrames; m++) {
     drawHead(head, m * 16, 0, a, m);
     head.relief(m * 16, 0, 16, 16, 0.85);
   }
-  addFrames(scene.textures.addCanvas(names.head, head.flush())!, 3, 16, 16, 3);
+  addFrames(scene.textures.addCanvas(names.head, head.flush())!, headFrames, 16, 16, headFrames);
 
   const arm = new PixelCanvas(ARM_ANGLES * 17, (ARM_LENGTHS.length + 1) * 17);
   ARM_LENGTHS.forEach((len, li) => {
@@ -876,7 +892,18 @@ export function bakeFighter(scene: Phaser.Scene, a: Appearance): FighterTextures
     drawGuardArm(arm, k * 17, ARM_LENGTHS.length * 17, k, a);
     arm.relief(k * 17, ARM_LENGTHS.length * 17, 17, 17, 0.7);
   });
-  addFrames(scene.textures.addCanvas(names.arm, arm.flush())!, ARM_GUARD + GUARD_ARMS.length, 17, 17, ARM_ANGLES);
+  const jirenArms = a.design === 'jiren' ? JIREN_ARM_PATHS.length : 0;
+  for (let k = 0; k < jirenArms; k++) {
+    const ox = (GUARD_ARMS.length + k) * 17;
+    const oy = ARM_LENGTHS.length * 17;
+    paintArm(arm, ox, oy, JIREN_ARM_PATHS[k].map(([dx, dy]) => [ox + 8 + dx, oy + 8 + dy] as [number, number]), a);
+    if (k === 0) {
+      paintJirenPalm(arm, ox, oy);
+      arm.outline(ox, oy, 17, 17);
+    }
+    arm.relief(ox, oy, 17, 17, 0.7);
+  }
+  addFrames(scene.textures.addCanvas(names.arm, arm.flush())!, ARM_GUARD + GUARD_ARMS.length + jirenArms, 17, 17, ARM_ANGLES);
 
   cache.set(key, names);
   return names;

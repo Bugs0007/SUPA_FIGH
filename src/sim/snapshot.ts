@@ -6,6 +6,7 @@
 import type { Bullet } from './projectile';
 import type { BurningTile, FirePatch } from './fire';
 import type { Fighter } from './fighter';
+import type { TeamCombo } from './teamUlt';
 import type { Item } from './item';
 import type { Prop } from './prop';
 import type { SimEvent } from './events';
@@ -51,6 +52,8 @@ export interface WorldSnapshot {
   rng: number;
   bulletTime: number;
   bulletTimeOwner: number;
+  /** the team combo in progress (absent in older snapshots) */
+  combo?: TeamCombo | null;
   suddenDeath: number;
   objective: Rect | null;
   drainAcc: number;
@@ -65,6 +68,8 @@ export interface WorldSnapshot {
   props: PropState[];
   fires: FirePatch[];
   burning: [number, BurningTile][];
+  /** platform tiles smashed by crashing fighters, waiting to come back (absent in older snapshots) */
+  crashed?: { tx: number; ty: number; kind: number; t: number }[];
   /** every tile (breakable maps change at runtime) */
   tiles: number[];
   gimmicks: GimmickSnapshot;
@@ -77,8 +82,12 @@ export interface MatchSnapshot {
   round: number;
   phase: string;
   phaseTime: number;
+  /** round-start countdown (absent in clips recorded before it existed) */
+  countdownTicks?: number;
+  countdownTotal?: number;
   scores: [number, number][];
-  roundWinner: number | null;
+  roundWinner
+: number | null;
   matchWinner: number | null;
   stats: Record<string, number>[];
   events: Record<string, unknown>[];
@@ -87,6 +96,10 @@ export interface MatchSnapshot {
   cineScale: number;
   slowmoTicks: number;
   slowmoLen: number;
+  /** older snapshots lack these (default 0.2 / 0) */
+  slowmoScale?: number;
+  impactCd?: number;
+
   decideTimer: number;
   recentKills: { killer: number; tick: number }[];
   respawnAt: [number, number][];

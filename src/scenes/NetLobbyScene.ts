@@ -29,9 +29,9 @@ export interface NetLobbyData {
 }
 
 type Phase = 'connecting' | 'error' | 'rooms' | 'room' | 'soon';
-type RowId = 'map' | 'mode' | 'length' | 'bots' | 'skill' | 'botHeroes' | 'ff' | 'weapons' | 'chaos' | 'powers' | 'fall' | 'p1' | 'f1' | 't1' | 'p2' | 'f2' | 't2' | 'ready' | 'start' | 'leave';
+type RowId = 'map' | 'mode' | 'length' | 'bots' | 'skill' | 'botHeroes' | 'ff' | 'weapons' | 'chaos' | 'powers' | 'fall' | 'ghosts' | 'p1' | 'f1' | 't1' | 'p2' | 'f2' | 't2' | 'ready' | 'start' | 'leave';
 
-const SETTING_ROWS: RowId[] = ['map', 'mode', 'length', 'bots', 'skill', 'botHeroes', 'ff', 'weapons', 'chaos', 'powers', 'fall'];
+const SETTING_ROWS: RowId[] = ['map', 'mode', 'length', 'bots', 'skill', 'botHeroes', 'ff', 'weapons', 'chaos', 'powers', 'fall', 'ghosts'];
 const ROW_LABELS: Record<RowId, string> = {
   map: 'MAP',
   mode: 'MODE',
@@ -44,6 +44,7 @@ const ROW_LABELS: Record<RowId, string> = {
   chaos: 'CHAOS CARDS',
   powers: 'HERO POWERS',
   fall: 'FALL DEATH',
+  ghosts: 'GHOSTS',
   p1: 'PLAYER 1',
   f1: 'FIGHTER 1',
   t1: 'POKEMON TEAM 1',
@@ -375,6 +376,8 @@ export class NetLobbyScene extends Phaser.Scene {
         return send({ heroPowers: !cfg.heroPowers });
       case 'fall':
         return send({ fallDeath: cfg.fallDeath === false });
+      case 'ghosts':
+        return send({ ghosts: cfg.ghosts === false });
       case 'p1':
       case 'p2': {
         const n = row === 'p1' ? 0 : 1;
@@ -601,6 +604,9 @@ export class NetLobbyScene extends Phaser.Scene {
         return on(cfg.heroPowers);
       case 'fall':
         return cfg.fallDeath !== false ? 'ON' : 'OFF (THROWN BACK)';
+      case 'ghosts':
+        return cfg.mode !== 'brawl' ? '-' : on(cfg.ghosts !== false);
+
       case 'p1':
         return this.claimed(0) ? clip(profiles[0].name, 8) : 'OFF';
       case 'p2':

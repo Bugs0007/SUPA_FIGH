@@ -4,7 +4,8 @@
 // keyboard player would, through Keyboard.press/release. Nothing downstream knows about touch: the match reads
 // Player 1's key bindings (rebinding still works), menus read arrows / Enter / Escape.
 //
-//   'game'  fixed 8-way arrow pad bottom-left (up = jump, hold + attack = aim), action buttons on the right (BLOCK: hold)
+//   'game'  LEFT / RIGHT pad bottom-left (only those two), action buttons on the right: JUMP (Up key: also aims up with ATK,
+//           climbs ladders) and CROUCH (Down key: drop through with a double tap, aims down with ATK), BLOCK: hold
 //   'menu'  D-pad + OK + BACK (auto-repeat on the arrows)
 //   'skip'  one big button (instant replays: tap to skip)
 //   'off'   nothing (boot, trailer)
@@ -34,7 +35,7 @@ interface ButtonDef {
 }
 
 const GAME_BUTTONS: ButtonDef[] = [
-  // the far right column: the same keys as the arrow pad's up / down, for a thumb that stays on the right
+  // the far right column: the Up / Down keys (the left pad has only Left and Right)
   { id: 'jump', label: 'JUMP', actions: ['up'], cls: 'b-jump' },
   { id: 'crouch', label: 'CROUCH', actions: ['down'], cls: 'b-crouch' },
   { id: 'attack', label: 'ATK', actions: ['attack'], cls: 'b-attack' },
@@ -87,12 +88,14 @@ html.touch,html.touch *,#touch,#touch *{-webkit-user-select:none;user-select:non
 .b-swap{right:calc(var(--u)*42 + var(--sr,0px));bottom:calc(var(--u)*15 + var(--sb,0px));width:calc(var(--u)*8.5);height:calc(var(--u)*8.5);font-size:calc(var(--u)*1.7)!important}
 .b-med{right:calc(var(--u)*17 + var(--sr,0px));bottom:calc(var(--u)*33 + var(--sb,0px));width:calc(var(--u)*8);height:calc(var(--u)*8);background:rgba(90,200,90,.4)!important;font-size:calc(var(--u)*1.7)!important}
 .b-pause{right:calc(var(--u)*2 + var(--sr,0px));top:calc(var(--u)*2 + var(--st,0px));width:calc(var(--u)*6.5);height:calc(var(--u)*6.5);border-radius:20%}
-/* the 8-way arrow pad: one round touch area, the thumb slides between the arrows */
-#touch .pad{position:absolute;left:calc(var(--u)*3 + var(--sl,0px));bottom:calc(var(--u)*4 + var(--sb,0px));width:calc(var(--u)*25);height:calc(var(--u)*25);
-  border-radius:50%;pointer-events:auto;touch-action:none;background:rgba(20,15,30,.34);border:2px solid rgba(255,255,255,.35);box-sizing:border-box}
-#touch .pad i{position:absolute;left:50%;top:50%;width:calc(var(--u)*6.8);height:calc(var(--u)*6.8);margin:calc(var(--u)*-3.4);display:flex;align-items:center;
-  justify-content:center;font-style:normal;font-weight:bold;font-size:calc(var(--u)*3);color:rgba(255,255,255,.75);border-radius:50%;pointer-events:none;
-  transform:rotate(var(--a)) translateY(calc(var(--u)*-9)) rotate(calc(var(--a)*-1))}
+/* the LEFT / RIGHT pad: one wide touch area with two big halves, the thumb slides between them */
+#touch .pad{position:absolute;left:calc(var(--u)*3 + var(--sl,0px));bottom:calc(var(--u)*10.5 + var(--sb,0px));width:calc(var(--u)*34);height:calc(var(--u)*17);
+
+  border-radius:calc(var(--u)*9);pointer-events:auto;touch-action:none;background:rgba(20,15,30,.34);border:2px solid rgba(255,255,255,.35);box-sizing:border-box}
+#touch .pad i{position:absolute;top:calc(var(--u)*1.5);bottom:calc(var(--u)*1.5);width:calc(var(--u)*14.5);display:flex;align-items:center;
+  justify-content:center;font-style:normal;font-weight:bold;font-size:calc(var(--u)*5);color:rgba(255,255,255,.8);border-radius:calc(var(--u)*7);pointer-events:none}
+#touch .pad i:nth-child(1){left:calc(var(--u)*1.5)}
+#touch .pad i:nth-child(2){right:calc(var(--u)*1.5)}
 #touch .pad i.on{background:rgba(248,200,64,.65);color:#fff}
 /* menu pad: a small D-pad bottom-left, OK / BACK bottom-right (translucent: the menu stays readable behind it) */
 #touch[data-mode=menu] .tb,#touch[data-mode=skip] .tb{background:rgba(20,15,30,.34)}
@@ -116,26 +119,15 @@ function capture(el: HTMLElement, id: number): void {
   }
 }
 
-/** arrow glyphs for the 8 directions, clockwise from up */
-const ARROWS = ['▲', '◥', '▶', '◢', '▼', '◣', '◀', '◤'];
-/** left, right, up, down for each of the 8 sectors (clockwise from up) */
-const SECTOR_DIRS: [boolean, boolean, boolean, boolean][] = [
-  [false, false, true, false],
-  [false, true, true, false],
-  [false, true, false, false],
-  [false, true, false, true],
-  [false, false, false, true],
-  [true, false, false, true],
-  [true, false, false, false],
-  [true, false, true, false],
-];
-/** the middle of the pad (as a fraction of its radius) where nothing is pressed */
-const PAD_DEAD = 0.2;
+/** the two pad arrows: side 0 = left, side 1 = right */
+const ARROWS = ['◀', '▶'];
+/** the middle of the pad (as a fraction of its half width) where nothing is pressed */
+const PAD_DEAD = 0.1;
 
-/** which of the 8 arrows (0 = up, clockwise, 45 degrees each) a thumb offset from the pad centre points at */
-export function directionSector(dx: number, dy: number): number {
-  const deg = (Math.atan2(dx, -dy) * 180) / Math.PI; // 0 = up, clockwise
-  return Math.round((deg + 360) / 45) % 8;
+/** which side of the pad (0 = left, 1 = right, -1 = the dead middle) a thumb offset dx from the pad centre is on */
+export function padSide(dx: number, halfWidth: number): number {
+  if (Math.abs(dx) < halfWidth * PAD_DEAD) return -1;
+  return dx < 0 ? 0 : 1;
 }
 
 class TouchUI {
@@ -147,7 +139,8 @@ class TouchUI {
   private padId: number | null = null;
   private dirs = { left: false, right: false, up: false, down: false };
   private timers = new Map<string, number>();
-  /** how many fingers / buttons hold each key right now (JUMP and the pad's up arrow press the same key) */
+  /** how many fingers / buttons hold each key right now */
+
   private refs = new Map<string, number>();
 
   private press(code: string): void {
@@ -187,7 +180,7 @@ class TouchUI {
     ARROWS.forEach((glyph, i) => {
       const el = document.createElement('i');
       el.textContent = glyph;
-      el.style.setProperty('--a', `${i * 45}deg`);
+      el.dataset.side = String(i);
       this.pad.appendChild(el);
       this.arrows.push(el);
     });
@@ -369,9 +362,7 @@ class TouchUI {
     if (e.pointerId !== this.padId) return;
     e.preventDefault();
     const r = this.pad.getBoundingClientRect();
-    const dx = e.clientX - (r.left + r.width / 2);
-    const dy = e.clientY - (r.top + r.height / 2);
-    this.setSector(Math.hypot(dx, dy) < (r.width / 2) * PAD_DEAD ? -1 : directionSector(dx, dy));
+    this.setSector(padSide(e.clientX - (r.left + r.width / 2), r.width / 2));
   }
 
   private padUp(e: PointerEvent): void {
@@ -382,14 +373,13 @@ class TouchUI {
 
   private sector = -1;
 
-  /** light the arrow under the thumb and press its keys (-1 = centre / released) */
+  /** light the arrow under the thumb and press its key (-1 = centre / released) */
   private setSector(s: number): void {
     if (s === this.sector) return;
     if (s >= 0 && this.sector < 0) this.buzz(6);
     this.sector = s;
     this.arrows.forEach((el, i) => el.classList.toggle('on', i === s));
-    const [l, r, u, d] = s < 0 ? [false, false, false, false] : SECTOR_DIRS[s];
-    this.setDirs(l, r, u, d);
+    this.setDirs(s === 0, s === 1, false, false);
   }
 
   private setDirs(left: boolean, right: boolean, up: boolean, down: boolean): void {

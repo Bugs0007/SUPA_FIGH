@@ -99,7 +99,8 @@ export function describeDemoMove(hero: string, mode: DemoMode, level: number, po
 function spacing(hero: string, mode: DemoMode, level: number): number {
   const h = HEROES[hero];
   switch (mode) {
-    case 'base': return h.base.blink ? h.base.blink.range * 0.65 : h.base.dash ? Math.min(75, h.base.dash.speed * h.base.dash.time * 0.7 + 12) : 55;
+    // (Jiren's Eye Force is a short shockwave around him: the rival stands close)
+    case 'base': return hero === 'jiren' ? 20 : h.base.blink ? h.base.blink.range * 0.65 : h.base.dash ? Math.min(75, h.base.dash.speed * h.base.dash.time * 0.7 + 12) : 55;
     case 'second': return h.second.gatling ? 18 : h.second.beam ? Math.min(104, h.second.beam.range * 0.58) : 110;
     case 'super':
       if (h.super.bomb?.centered) return (h.super.bomb.radius + h.super.bomb.radiusPerLevel * (level - 1)) * 0.57;
@@ -128,7 +129,7 @@ export class HeroDemo {
     this.level = Math.max(minDemoForm(hero, mode, pokemon), Math.min(cap, level));
     this.reflecting = mode === 'guard' && !!h?.forms[this.level - 1]?.reflects;
     this.world = new World(DEMO_MAP, [
-      { name: h?.name ?? 'SCRAPPER', team: 1, hero, startForm: this.level, pokemon, isBot: false, upJumps: false },
+      { name: h?.name ?? 'SCRAPPER', team: 1, hero, startForm: this.level, showForm: true, pokemon, isBot: false, upJumps: false },
       { name: 'SPARRING RIVAL', team: 2, hero: mode === 'special' && hero === 'asta' ? 'vegeta' : '', isBot: false, upJumps: false },
     ], { ...DEFAULT_WORLD_SETTINGS, weaponSpawnRate: 0, noPickups: true }, 49);
     const gap = hero === 'ash' ? mode === 'guard' ? 46 : mode === 'special' ? 37 : mode === 'super' && (pokemon === 'squirtle' && this.level === 1 || pokemon === 'treecko' && this.level === 0 || pokemon === 'riolu' && this.level === 0) ? 68 : 100 : spacing(hero, mode, this.level);
@@ -138,6 +139,12 @@ export class HeroDemo {
       fighter.facing = id === 0 ? 1 : -1;
       fighter.invuln = 0;
     }
+    // a start form normally begins with the ultimate empty (it charges from the round start); a demo shows it at once
+    const actor = this.world.fighters[0];
+    actor.specialCd = 0;
+
+    for (const member of actor.trainer?.team ?? []) member.ultimateCd = 0;
+    if (actor.trainer) actor.trainer.ultimateCd = 0;
     if (this.reflecting || mode === 'special' && hero === 'yami') {
       const rival = this.world.fighters[1];
       rival.inv[SLOT.SIDEARM] = { id: 'pistol', ammo: 6, dur: 1 };

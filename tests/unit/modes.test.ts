@@ -15,6 +15,7 @@ const base = (over: Partial<MatchConfig> = {}): MatchConfig => ({
   friendlyFire: false,
   weaponSpawnRate: 0,
   seed: 4,
+  countdown: false,
   ...over,
 });
 

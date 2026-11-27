@@ -1,5 +1,6 @@
 import type { HeroDefinition } from './heroes';
 import type { MeleeHit } from './weapons';
+import { ULT_WINDUP } from '../constants';
 
 function combo(reach: number, damage: number, windup: number, fx: MeleeHit['fx']): MeleeHit[] {
   const jab: MeleeHit = {
@@ -67,7 +68,7 @@ export const BLACK_CLOVER_HEROES: Record<string, HeroDefinition> = {
     super: {
       kind: 'beam', names: ['SPIRIT STORM', 'SPIRIT STORM', 'BOREAS: SPIRIT STORM', 'STAR MAGIC: SPIRIT STORM'],
       desc: 'CHANNEL SYLPH INTO A LONG WIND LANCE. THE STORM THICKENS IN HIGHER FORMS.', cooldown: 8.2,
-      beam: { minCharge: 1.05, maxCharge: 1.05, range: 270, grow: 0.18, hold: 0.34,
+      beam: { minCharge: ULT_WINDUP, maxCharge: ULT_WINDUP, range: 270, grow: 0.18, hold: 0.34,
         width: [8, 11], damage: [27, 31], knock: [325, 470], widthPerLevel: 2, damagePerLevel: 6 },
     },
     forms: [
@@ -97,7 +98,7 @@ export const BLACK_CLOVER_HEROES: Record<string, HeroDefinition> = {
     super: {
       kind: 'bomb', names: ['DIMENSION SLASH', 'DIMENSION SLASH', 'DIMENSION SLASH: EQUINOX', 'EQUINOX'],
       desc: 'UNLEASH A LONG-RANGE CRESCENT OF DARK MAGIC THAT BURSTS ON IMPACT.', cooldown: 8.9,
-      bomb: { windup: 1.35, speed: 550, size: 8, sizePerLevel: 2.5, damage: 33, damagePerLevel: 8,
+      bomb: { windup: ULT_WINDUP, speed: 550, size: 8, sizePerLevel: 2.5, damage: 33, damagePerLevel: 8,
         radius: 29, radiusPerLevel: 7, range: 460, kind: 'ki' },
     },
     forms: [

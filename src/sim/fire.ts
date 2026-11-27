@@ -88,10 +88,12 @@ export function updateFire(w: World): void {
     p.px = p.x;
     p.py = p.y;
     p.life -= DT;
+    let landed = false; // (`res` is shared: only trust it after this patch's own move)
     if (!p.grounded) {
       p.vy = Math.min(p.vy + GRAVITY * w.gravityAt(p.x, p.y) * DT, MAX_FALL);
       const prevY = p.y;
       moveBody(w.map, p, DT, {}, res);
+      landed = res.landed;
       if (res.wallX !== 0) p.vx = 0;
       if (!p.grounded) supportOnProps(w, p, prevY, -1);
     }
@@ -101,7 +103,7 @@ export function updateFire(w: World): void {
       const below = w.map.get(Math.floor(p.x / TILE), Math.floor((p.y + 1) / TILE));
       if (isFlammableTile(below)) igniteTile(w, Math.floor(p.x / TILE), Math.floor((p.y + 1) / TILE), p.owner);
       // keep falling if the floor burned away
-      p.grounded = res.landed || w.map.solidAtPx(p.x, p.y + 1) || w.map.isOneWay(Math.floor(p.x / TILE), Math.floor((p.y + 1) / TILE));
+      p.grounded = landed || w.map.solidAtPx(p.x, p.y + 1) || w.map.isOneWay(Math.floor(p.x / TILE), Math.floor((p.y + 1) / TILE));
     }
     if (p.life <= 0 || p.y > w.killY || w.map.hazardAtPx(p.x, p.y - 1) === 'water') {
       p.active = false;

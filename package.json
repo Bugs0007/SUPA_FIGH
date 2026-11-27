@@ -25,6 +25,7 @@
     "balance:forms:build": "esbuild scripts/formBalance.ts --bundle --platform=node --format=esm --outfile=tests/e2e/screenshots/balance/runner.mjs"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.119.2",
     "phaser": "^3.90.0",
     "qrcode-terminal": "^0.12.0",
     "ws": "^8.22.0"

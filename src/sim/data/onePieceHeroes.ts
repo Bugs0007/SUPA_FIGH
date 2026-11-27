@@ -1,4 +1,5 @@
 import type { HeroDefinition } from './heroes';
+import { ULT_WINDUP } from '../constants';
 
 export const ONE_PIECE_HEROES: Record<string, HeroDefinition> = {
   zoro: {
@@ -81,7 +82,7 @@ export const ONE_PIECE_HEROES: Record<string, HeroDefinition> = {
     super: {
       kind: 'beam', names: ['COUNTER SHOCK', 'GAMMA KNIFE', 'SHOCK WILLE', 'PUNCTURE WILLE'],
       desc: 'CHARGE KIKOKU AND THRUST A SHOCKWAVE THROUGH ENEMIES IN ITS PATH.', cooldown: 11.5,
-      beam: { minCharge: 0.54, maxCharge: 1.22, range: 250, grow: 0.14, hold: 0.22, width: [6, 11], damage: [24, 37], knock: [270, 410], widthPerLevel: 1.75, damagePerLevel: 6, crowdDamageByLevel: [0.73, 0.73, 0.75, 0.77, 0.79] },
+      beam: { minCharge: ULT_WINDUP, maxCharge: ULT_WINDUP, range: 250, grow: 0.14, hold: 0.22, width: [6, 11], damage: [24, 37], knock: [270, 410], widthPerLevel: 1.75, damagePerLevel: 6, crowdDamageByLevel: [0.73, 0.73, 0.75, 0.77, 0.79] },
     },
     forms: [
       { name: "SURGEON'S FOCUS", speedMul: 1.035, damageMul: 1.085, knockMul: 1.08, reach: 2 },

@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { HEROES, SASUKE_ARROW, ULT_WINDUP, bombRange, bombSpeed } from '../../src/sim/data/heroes';
+import { HEROES, LUFFY_ULT, SASUKE_ARROW, ULT_WINDUP, bombRange, bombSpeed, bombWindup } from '../../src/sim/data/heroes';
+import { TEAM_ULT } from '../../src/sim/teamUlt';
 
 describe('ultimate wind-up and Naruto\'s ladder', () => {
-  it('every gathered ultimate takes the same, fair-to-counter time; Luffy has none', () => {
-    expect(ULT_WINDUP).toBeGreaterThanOrEqual(2);
-    expect(ULT_WINDUP).toBeLessThanOrEqual(3);
-    for (const id of ['sasuke', 'naruto', 'goku']) expect(HEROES[id].super.bomb!.windup, id).toBe(ULT_WINDUP);
-    expect(HEROES.luffy.super.bomb).toBeUndefined();
+  it('every charged ultimate of every hero takes the same time; instant ones take none', () => {
+    expect(ULT_WINDUP).toBe(1.55);
+    for (const h of Object.values(HEROES)) {
+      const { bomb, beam } = h.super;
+      if (bomb) expect(bombWindup(bomb), h.id).toBe(bomb.centered ? 0 : ULT_WINDUP);
+      if (beam) { expect(beam.minCharge, h.id).toBe(ULT_WINDUP); expect(beam.maxCharge, h.id).toBe(ULT_WINDUP); }
+    }
+    expect(LUFFY_ULT.rise + LUFFY_ULT.charge).toBeCloseTo(ULT_WINDUP);
+    expect(TEAM_ULT.chargeMax).toBe(ULT_WINDUP);
   });
 
   it('Naruto\'s ultimate gets faster and longer ranged with every form, ending at Sasuke\'s final arrow', () => {
@@ -24,10 +29,14 @@ describe('ultimate wind-up and Naruto\'s ladder', () => {
   });
 });
 
-import { transform } from '../../src/sim/hero';
+import { transform as bankForm, revealForm } from '../../src/sim/hero';
 import { World } from '../../src/sim/world';
 import { FLAT, intent, run } from './helpers';
 import { ULT_MAP_RANGE, spiritBounds } from '../../src/sim/data/heroes';
+
+/** an orb, and the form shown at once (in a match orbs only bank a form until the ultimate fires; these tests are about the form,
+    so the first form also comes with a charged ultimate, as orbs used to give) */
+const transform = (...a: Parameters<typeof bankForm>): number => { const first = a[1].power !== 'hero'; const l = bankForm(...a); revealForm(...a); if (first) a[1].specialCd = 0; return l; };
 
 describe('final ultimates', () => {
   it('fly the whole map and are framed by the camera as a giant spirit', () => {

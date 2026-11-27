@@ -3,6 +3,7 @@ import { VIEW_H, VIEW_W } from '../game/display';
 import { bindZoom } from '../scenes/ui';
 import type { MatchScene } from '../scenes/MatchScene';
 import { MatchIntro } from '../render/MatchIntro';
+import { PlayerPanels } from '../render/PlayerPanels';
 
 interface Item {
   main: Phaser.GameObjects.BitmapText;
@@ -20,6 +21,8 @@ const easeOut = (t: number) => 1 - (1 - t) * (1 - t) * (1 - t);
 export class TrailerOverlay extends Phaser.Scene {
   private items: Item[] = [];
   private intro: MatchIntro | null = null;
+  private panels: PlayerPanels | null = null;
+  private panelGfx: Phaser.GameObjects.Graphics | null = null;
   private fade!: Phaser.GameObjects.Rectangle;
   private flash!: Phaser.GameObjects.Rectangle;
   private dimRect!: Phaser.GameObjects.Rectangle;
@@ -33,8 +36,20 @@ export class TrailerOverlay extends Phaser.Scene {
     const ms = this.scene.get('match') as MatchScene;
     const spec = ms.trailer!.spec;
     this.items = [];
-    // recorded clips (dev replay) get the same versus intro as normal play; scripted trailer shots do not
-    this.intro = spec.id.startsWith('clip:') ? new MatchIntro(this, ms) : null;
+    // recorded clips (dev replay) get the same versus intro as normal play (off with ?vsintro=0, the Videos tab
+    // toggle); scripted trailer shots never do
+    const vsIntro = new URLSearchParams(location.search).get('vsintro') !== '0';
+    // (the 3-2-1 countdown shows either way; ?vsintro=0 hides only the banner and name tags)
+    this.intro = spec.id.startsWith('clip:') ? new MatchIntro(this, ms, vsIntro) : null;
+    // recorded clips also show the player panels (cooldown chips for bots too); scripted shots never do
+    this.panels = null;
+    this.panelGfx = null;
+    if (spec.id.startsWith('clip:') && ms.trailer!.panels) {
+      this.panelGfx = this.add.graphics();
+      this.panels = new PlayerPanels(this, ms);
+    }
+
+
     this.dimRect = this.add.rectangle(0, 0, VIEW_W, VIEW_H, 0x05030a, 0).setOrigin(0, 0).setDepth(1);
     for (const o of spec.overlays ?? []) {
       const font = o.font ?? 'pxo';
@@ -54,7 +69,9 @@ export class TrailerOverlay extends Phaser.Scene {
     if (!rig) return;
     const vf = rig.vf;
     this.intro?.update();
+    if (this.panels && this.panelGfx) this.panels.update(this.panelGfx.clear());
     const spec = rig.spec;
+
     // dim (behind the end card) ramps in with the first overlay
     this.dimRect.setAlpha(spec.dim ?? 0);
     let fa = 0;

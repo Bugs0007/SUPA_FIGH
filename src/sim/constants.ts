@@ -7,13 +7,22 @@ export const TILE = 16;
 export const GRAVITY = 1000;
 export const MAX_FALL = 540;
 
+/**
+ * Crash-through platforms: a fighter in hit-stun (flinch / knockdown) that lands on a one-way platform with at least
+ * `minVy` px/s downward speed smashes through it instead of stopping: the platform tiles under him (`halfWidth` tiles
+ * either side) break, he keeps `keepVy` of his speed (so a big hit smashes several platforms), takes `damage` and a
+ * 'crash' event fires. Broken platforms come back after `regen` s (`regenFast` s on a map's `fastRegenRows`).
+ * Normal jumps, drops and falls (state 'normal' / 'dive') never break anything.
+ */
+export const CRASH = { minVy: 400, keepVy: 0.55, damage: 6, halfWidth: 1, regen: 10, regenFast: 4 };
+
 // Fighter body
 export const FIGHTER_W = 10;
 export const FIGHTER_H = 22;
 export const FIGHTER_CROUCH_H = 14;
 export const FIGHTER_ROLL_H = 12;
 /** Global health multiplier: base HP, hero HP, form layers, Pokemon and trainer HP. */
-export const HEALTH_MULT = 3;
+export const HEALTH_MULT = 2;
 export const MAX_HP = 100 * HEALTH_MULT;
 
 // Shoulder height above the feet (arm/weapon pivot). Must match the art frame metadata.
@@ -103,7 +112,10 @@ export const BLOCK = {
   breakRefill: 50,
   /** perfect block: window after the guard came up, attacker stagger seconds and reach */
   parryWindow: 0.12,
+  /** a perfect block is luck too: the share of guards raised in the parry window that really parry (else a normal block) */
+  parryChance: 0.5,
   parryStagger: 0.45,
+
   parryRange: 40,
   /** horizontal decay (px/s^2) of a guard in the air, and of the pushback slide during blockstun */
   airDecel: 300,
@@ -151,3 +163,15 @@ export const GHOST_DELAY = 1.2; // seconds after death before the ghost rises
 export const GHOST_SPEED = 110;
 export const GHOST_COOLDOWN = 8; // poltergeist recharge
 export const GHOST_RADIUS = 52; // environmental deaths within N seconds credit the last attacker
+
+/** ONE recharge time (s) for every ultimate of every hero (Ash's partner ultimate too). Mean of the old per-hero values. */
+export const ULT_COOLDOWN = 16.65;
+/** ONE wind-up / hold-charge time (s) before every charged ultimate is released (gathered bombs, the beam supers, Luffy's rise + charge).
+ *  Mean of the old per-hero values. Ultimates that fire on the input tick (centered blasts) have no wind-up. */
+export const ULT_WINDUP = 1.55;
+
+/**
+ * Outnumbered rule (see `underdogMul` in combat.ts): per extra enemy in the biggest rival team, the smaller team deals
+ * `deal` (x per extra enemy, added to 1) more damage and takes damage divided by (1 + `take` x extra). Only for uneven teams.
+ */
+export const UNDERDOG = { on: true, deal: 0.45, take: 0.7 };

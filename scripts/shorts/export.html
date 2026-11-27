@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Shorts export</title>
+<style>html,body{margin:0;background:#000}video{display:block;width:640px}canvas{display:block}</style>
+</head>
+<body>
+<!-- Driven by scripts/shorts/export.mjs (Playwright): window.__EXPORT__.frame(k) draws output frame k with the SAME
+     EditCore code the editor preview uses, and returns it as a PNG data URL. -->
+<video id="v" muted playsinline preload="auto"></video>
+<canvas id="c" width="1080" height="1920"></canvas>
+<script src="/__videos/editCore.cjs"></script>
+<script>
+(function () {
+  var q = new URLSearchParams(location.search);
+  var clip = q.get('clip'), name = q.get('name');
+  var v = document.getElementById('v'), cv = document.getElementById('c'), ctx = cv.getContext('2d');
+  var W = 1080, H = 1920, cur = -1, comp = null, meta = null, edit = null;
+  var warn = 0;
+  function seek(f) {
+    // frame f is shown at media time (f + 0.5) / 60; wait for the frame the decoder presents and check its mediaTime
+    return new Promise(function (resolve) {
+      // a target past the video's real last frame (master.json can count a frame or two more than the mp4 holds)
+      // never presents a new frame: clamp to the end, and give up after 1.5 s so the export can't hang
+      var target = (f + 0.5) / 60, tries = 0, settled = false;
+      if (v.duration && isFinite(v.duration)) target = Math.min(target, Math.max(0, v.duration - 0.5 / 60));
+      function finish(t, late) { if (settled) return; settled = true; if (late) warn++; resolve(t); }
+      var timer = setTimeout(function () { finish(v.currentTime, true); }, 1500);
+      function wait() {
+        v.requestVideoFrameCallback(function (now, md) {
+          if (settled) return;
+          if (Math.abs(md.mediaTime - target) < 0.75 / 60 || ++tries > 6) { clearTimeout(timer); finish(md.mediaTime, tries > 6); } else wait();
+        });
+      }
+      wait();
+      v.currentTime = target;
+    });
+  }
+  window.__EXPORT__ = {
+    ready: false,
+    init: function () {
+      return Promise.all([
+        fetch('/__videos/edits/' + encodeURIComponent(clip + '.' + name + '.json'), { cache: 'no-store' }).then(function (r) { return r.json(); }),
+        fetch('/__videos/files/' + encodeURIComponent(clip + '.master.json'), { cache: 'no-store' }).then(function (r) { return r.json(); }),
+      ]).then(function (a) {
+        meta = a[1]; edit = EditCore.normalize(a[0], meta);
+        comp = EditCore.compile(edit, meta);
+        v.src = '/__videos/files/' + encodeURIComponent(clip + '.master.mp4');
+        return new Promise(function (res, rej) { v.onloadeddata = res; v.onerror = function () { rej(new Error('master video does not load')); }; });
+      }).then(function () { return document.fonts.ready; }).then(function () {
+        window.__EXPORT__.ready = true;
+        return { outFrames: comp.outFrames, total: comp.total, w: v.videoWidth, h: v.videoHeight };
+      });
+    },
+    frame: function (k, type) {
+      var st = EditCore.frameAt(comp, k);
+      var go = st.f === cur ? Promise.resolve() : seek(st.f);
+      return go.then(function () {
+        cur = st.f;
+        EditCore.draw(ctx, v, v.videoWidth, v.videoHeight, st, W, H);
+        return cv.toDataURL(type || 'image/png', 0.95);
+      });
+    },
+    warnings: function () { return warn; },
+  };
+})();
+</script>
+</body>
+</html>

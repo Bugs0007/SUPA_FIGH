@@ -44,8 +44,9 @@ export const HERO_MOVES: Record<string, readonly HeroMoveLook[]> = {
     look('KAMEHAMEHA', 0xa5e7ff, 0x337dda, 0xe9faff),
     look('SUPER SAIYAN KAMEHAMEHA', 0xb6e9ff, 0x438ae3, 0xffe274),
     look('SSJ2 KAMEHAMEHA', 0xc9efff, 0x568eee, 0xffffa4, { lightning: 2 }),
-    look('SSJ3 KAMEHAMEHA', 0xd6f2ff, 0x648cde, 0xffcf65, { lightning: 3 }),
-    look('GOD KAMEHAMEHA', 0xd5fcff, 0x2189d6, 0x71e3ff, { lightning: 4 }),
+    look('GOD KAMEHAMEHA', 0xd5fcff, 0x2189d6, 0x71e3ff, { lightning: 3 }),
+    look('ULTRA KAMEHAMEHA', 0xe9eeff, 0x8f9fd0, 0xffffff, { lightning: 4 }),
+
   ],
   ...ONE_PIECE_MOVES,
 };

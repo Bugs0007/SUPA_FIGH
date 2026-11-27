@@ -113,6 +113,10 @@ export interface MapDef {
   gimmicks?: GimmickDef[];
   /** hero power-up id that shows up 3x as often here (data/heroes.ts) */
   powerBias?: string;
+  /** fighters take the 'S' spawns in reading order (top row first, left to right) instead of a random shuffle */
+  orderedSpawns?: boolean;
+  /** tile rows whose broken platforms come back fast (CRASH.regenFast), e.g. a waterfall lip */
+  fastRegenRows?: number[];
 }
 
 export interface MapPoint {

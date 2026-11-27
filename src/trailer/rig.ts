@@ -6,7 +6,7 @@ import { audio, type PlayOpts } from '../audio/AudioManager';
 import { settings } from '../game/settings';
 import type { Intent } from '../sim/intent';
 import type { SimEvent } from '../sim/events';
-import { transform } from '../sim/hero';
+import { revealForm, transform } from '../sim/hero';
 import type { MatchScene } from '../scenes/MatchScene';
 import { VIEW_H, VIEW_W } from '../game/display';
 import type { ShotSpec } from './shots';
@@ -76,6 +76,13 @@ export class TrailerRig {
   /** last camera target x (portrait solo choice) */
   private lastX = 0;
   readonly portrait = new URLSearchParams(location.search).get('portrait') === '1';
+  /** ?cam=full: fixed camera, the whole map fitted and centred (no zoom, no follow, no kill cinematic, no shake) */
+  readonly camFull = new URLSearchParams(location.search).get('cam') === 'full';
+  /** ?hpbars=1: show the floating health bars (hidden by default in trailer mode) */
+  readonly hpBars = new URLSearchParams(location.search).get('hpbars') === '1';
+  /** ?panels=0|1: player panels (name, A/K/S cooldown chips, HP, weapon) in recorded clip replays; off unless ?panels=1 (recordings show only the floating health bars) */
+  readonly panels = new URLSearchParams(location.search).get('panels') === '1';
+
 
   /**
    * capture = a recorded shot (?shot=<id>: frozen until the recorder drives it, sounds are logged, not played).
@@ -118,7 +125,7 @@ export class TrailerRig {
     this.spec.forms?.forEach((fm) => {
       if (fm.at === 0) this.setForm(fm.who, fm.level, true);
     });
-    this.scene.wr.setBarsVisible(false);
+    this.scene.wr.setBarsVisible(this.hpBars);
   }
 
   private setForm(who: number, level: number, silent: boolean): void {
@@ -128,6 +135,7 @@ export class TrailerRig {
     const n0 = w.events.length;
     const target = f.power === 'hero' ? f.powerLevel : 0;
     for (let l = target; l < level; l++) transform(w, f);
+    revealForm(w, f); // (orbs only bank a form: a scripted shot shows it at once)
     if (silent) w.events.length = n0;
   }
 
@@ -189,6 +197,13 @@ export class TrailerRig {
   camera(dt: number): void {
     const cd = this.scene.camDir;
     const w = this.scene.match.world;
+    if (this.camFull) {
+      cd.shakeScale = 0;
+      const z = Math.min(VIEW_W / w.map.pxW, VIEW_H / w.map.pxH);
+      cd.manual = { x: w.map.pxW / 2, y: w.map.pxH / 2, z, k: 1000 };
+      cd.update(dt, w, null);
+      return;
+    }
     let key = this.spec.cam[0];
     for (const k of this.spec.cam) if (k.at <= this.vf) key = k;
     let x = key.x ?? 0;

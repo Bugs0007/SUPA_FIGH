@@ -16,12 +16,14 @@ import { ControlsScene } from './scenes/ControlsScene';
 import { CreatorScene } from './scenes/CreatorScene';
 import { SettingsScene } from './scenes/SettingsScene';
 import { LobbyScene } from './scenes/LobbyScene';
+import { SpawnPlacerScene } from './scenes/SpawnPlacerScene';
 import { FightersScene } from './scenes/FightersScene';
 import { HeroDemoScene } from './scenes/HeroDemoScene';
 import { NetLobbyScene } from './scenes/NetLobbyScene';
 import { TrailerOverlay } from './trailer/overlay';
 import { installTrailerDriver } from './trailer/driver';
 import { lobbyFromHash } from './scenes/shareLink';
+import { startTelemetry } from './online/telemetry';
 
 keyboard.attach(window);
 
@@ -64,7 +66,7 @@ const game = new Phaser.Game({
   render: { preserveDrawingBuffer: new URLSearchParams(location.search).has('trailer') },
   // ?timer=1 drives the loop with setTimeout (hidden tabs / automated tests where rAF is paused)
   fps: { target: 60, forceSetTimeOut: new URLSearchParams(location.search).has('timer') },
-  scene: [BootScene, BackgroundScene, TitleScene, LobbyScene, HeroDemoScene, FightersScene, NetLobbyScene, ControlsScene, CreatorScene, SettingsScene, MatchScene, HudScene, ArtDebugScene, TrailerOverlay],
+  scene: [BootScene, BackgroundScene, TitleScene, LobbyScene, SpawnPlacerScene, HeroDemoScene, FightersScene, NetLobbyScene, ControlsScene, CreatorScene, SettingsScene, MatchScene, HudScene, ArtDebugScene, TrailerOverlay],
 });
 game.registry.set('scale', k);
 if (new URLSearchParams(location.search).has('trailer')) installTrailerDriver(game);
@@ -148,6 +150,9 @@ const unlock = () => {
 };
 window.addEventListener('keydown', unlock);
 window.addEventListener('pointerdown', unlock);
+
+// Anonymous play stats (session_start + heartbeat; off without the Supabase env vars or when the player opts out).
+startTelemetry();
 
 // Debug / test handle (Playwright reads this).
 (window as unknown as { __GAME__: unknown }).__GAME__ = {

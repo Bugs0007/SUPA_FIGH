@@ -3,7 +3,7 @@
 // Usage: npx vite-node scripts/trailer/scout.ts <map> <levelsCsv e.g. 3,4,4> <seedFrom> <seedTo> [window=300] [heroes=naruto,luffy,goku]
 import { BotController } from '../../src/ai/bot';
 import { DT } from '../../src/sim/constants';
-import { transform } from '../../src/sim/hero';
+import { revealForm, transform } from '../../src/sim/hero';
 import { Match } from '../../src/sim/match';
 import type { SimEvent } from '../../src/sim/events';
 
@@ -20,6 +20,7 @@ for (let seed = Number(s0); seed <= Number(s1); seed++) {
   const match = new Match({ mapId: map, mode: 'brawl', timeLimit: 180, fighters, roundsToWin: 5, friendlyFire: false, weaponSpawnRate: 1, heroPowers: false, seed });
   levels.forEach((l, i) => {
     for (let k = 0; k < l; k++) transform(match.world, match.world.fighters[i]);
+    revealForm(match.world, match.world.fighters[i]);
   });
   match.world.events.length = 0;
   const bots = fighters.map((_, i) => new BotController(() => match.world, i, { difficulty: 'expert', seed }));

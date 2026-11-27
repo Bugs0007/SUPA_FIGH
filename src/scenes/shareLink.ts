@@ -18,7 +18,7 @@ type WireSlot = 0 | [number, number, number, string, number, string[]?, string?,
 interface Wire {
   v: number;
   /** map, mode, rounds, time, sudden death, friendly fire, weapons, chaos, hero powers, fall death */
-  r: [string, number, number, number, number, number, number, number, number, number];
+  r: [string, number, number, number, number, number, number, number, number, number, number];
   s: WireSlot[];
 }
 
@@ -58,7 +58,7 @@ export function encodeLobby(c: LobbyCfg): string {
   while (slots.length && slots[slots.length - 1] === 0) slots.pop();
   const wire: Wire = {
     v: VERSION,
-    r: [c.mapId, MODE_ORDER.indexOf(c.mode), c.roundsToWin, c.timeLimit, c.suddenDeath, c.friendlyFire ? 1 : 0, c.weaponSpawnRate, c.chaos ? 1 : 0, c.heroPowers ? 1 : 0, c.fallDeath ? 1 : 0],
+    r: [c.mapId, MODE_ORDER.indexOf(c.mode), c.roundsToWin, c.timeLimit, c.suddenDeath, c.friendlyFire ? 1 : 0, c.weaponSpawnRate, c.chaos ? 1 : 0, c.heroPowers ? 1 : 0, c.fallDeath ? 1 : 0, c.ghosts ? 1 : 0],
     s: slots,
   };
   return toB64(JSON.stringify(wire));
@@ -98,7 +98,7 @@ export function decodeLobby(payload: string): LobbyCfg | null {
     const wire = JSON.parse(fromB64(payload)) as Partial<Wire>;
     if (!wire || wire.v !== VERSION || !Array.isArray(wire.r) || !Array.isArray(wire.s)) return null;
     const d = defaultLobby();
-    const [map, mode, rounds, time, sudden, ff, weapons, chaos, powers, fall] = wire.r as unknown[];
+    const [map, mode, rounds, time, sudden, ff, weapons, chaos, powers, fall, ghosts] = wire.r as unknown[];
     const mapId = typeof map === 'string' && (map === 'random' || MAP_LIST.some((m) => m.id === map)) ? map : d.mapId;
     return {
       mapId,
@@ -111,6 +111,8 @@ export function decodeLobby(payload: string): LobbyCfg | null {
       chaos: chaos === 1,
       heroPowers: powers !== 0,
       fallDeath: fall !== 0,
+      ghosts: ghosts !== 0,
+
       slots: d.slots.map((def, i) => decodeSlot(wire.s![i] ?? 0, def)),
     };
   } catch {

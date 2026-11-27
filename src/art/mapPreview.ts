@@ -36,7 +36,19 @@ export function bakeMapPreview(scene: Phaser.Scene, id: string): string {
     for (let x = 0; x < map.w; x++)
       if (map.back[y * map.w + x])
         tile((BACK_ROW + backVariant(x, y)) * 16 + backMask(map, x, y), x, y);
-  ctx.drawImage(scene.textures.get(bakeArenaScenery(scene, def)).getSourceImage() as HTMLCanvasElement, 0, 0);
+  const scenery = scene.textures.get(bakeArenaScenery(scene, def)).getSourceImage() as HTMLCanvasElement;
+  ctx.drawImage(scenery, 0, 0);
+  if (def.theme === 'valley') {
+    // the canyon walls continue past the map edges (no sky or parallax strips beside the gorge)
+    const edge = ox / s + 1;
+    for (let x = 0; x < edge; x += 64) {
+      ctx.drawImage(scenery, 0, 0, 64, map.pxH, -x - 64, 0, 64, map.pxH);
+      ctx.drawImage(scenery, map.pxW - 64, 0, 64, map.pxH, map.pxW + x, 0, 64, map.pxH);
+    }
+    ctx.drawImage(scenery, 0, map.pxH - 8, map.pxW, 8, -edge - 64, map.pxH, map.pxW + edge * 2 + 128, oy / s + 2); // deep water below
+
+  }
+
   for (let y = 0; y < map.h; y++)
     for (let x = 0; x < map.w; x++)
       if (map.get(x, y) !== TK.EMPTY)

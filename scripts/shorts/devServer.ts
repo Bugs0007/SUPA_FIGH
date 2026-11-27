@@ -3,6 +3,11 @@
 // the background (one render at a time, scripts/shorts/render.mjs, both formats) unless CLIP_AUTORENDER=0.
 // The preview page for the rendered videos is /__videos/ (scripts/shorts/preview.html). Never part of a build.
 // POST /__videos/delete {clip, format?} deletes one format's files, or (no format) all videos + the clip JSON.
+// POST /__videos/render {clip, formats?, hpbars?, vsintro?, panels?} re-renders landscape(+master) and/or the auto Short (health bars
+// on/off, the versus intro on/off).
+// Shorts editor: /__videos/edit?clip=<clip> (page), editCore.cjs (shared compose code), GET /__videos/edits.json?clip=,
+// GET /__videos/edits/<clip>.<name>.json, POST /__videos/edits {clip,name,edit}, POST /__videos/edits/delete {clip,name},
+// POST /__videos/export {clip,name} (-> clips/videos/<clip>.edit-<name>.mp4, progress in status.json), GET /__videos/musicfull/<id>.wav?s=<sec>.
 // Battle music (scripts/shorts/battleMusic.ts): GET /__videos/music.json lists the tracks, GET /__videos/music/<id>.wav is a
 // 20 s preview, POST /__videos/music {video, track} mixes a track under the kept sfx wav into <clip>.<format>.<track>.mp4.
 import { spawn } from 'node:child_process';
@@ -16,19 +21,38 @@ import { isTrackId, TRACK_LIST } from './musicTracks';
 interface RenderJob {
   clip: string;
   startedAt?: string;
+  /** 'render' = clip replay (landscape + master, or the optional auto Short); 'export' = Shorts editor export */
+  kind: 'render' | 'export';
+  formats?: string[];
+  hpbars?: boolean;
+  vsintro?: boolean;
+  panels?: boolean;
+  force?: boolean;
+  /** export: edit name */
+  edit?: string;
+  progress?: { done: number; total: number };
 }
 interface Finished {
   clip: string;
   ok: boolean;
   at: string;
+  edit?: string;
 }
 
-const MIME: Record<string, string> = { '.mp4': 'video/mp4', '.jpg': 'image/jpeg', '.json': 'application/json', '.wav': 'audio/wav' };
+const MIME: Record<string, string> = { '.mp4': 'video/mp4', '.jpg': 'image/jpeg', '.json': 'application/json', '.wav': 'audio/wav', '.png': 'image/png' };
 /** music sits under the sound effects at this level (dB) */
 const MUSIC_DB = -12;
 const PREVIEW_SECONDS = 20;
 const ffmpegBin = process.env.FFMPEG || 'ffmpeg';
 const ffprobeBin = process.env.FFPROBE || 'ffprobe';
+
+function readBody(req: IncomingMessage): Promise<string> {
+  return new Promise((resolve) => {
+    let raw = '';
+    req.on('data', (c: Buffer) => (raw += c));
+    req.on('end', () => resolve(raw));
+  });
+}
 
 /** runs a command to the end; resolves with stdout, rejects with the tail of stderr */
 function run(cmd: string, args: string[], cwd: string): Promise<string> {
@@ -68,23 +92,31 @@ export function clipsDevServer(): Plugin {
     current = queue.shift()!;
     current.startedAt = new Date().toISOString();
     const job = current;
-    log(`rendering ${job.clip} (short + landscape)`);
-    const child = spawn(process.execPath, ['scripts/shorts/render.mjs', job.clip, '--formats', 'short,landscape', '--url', baseUrl], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    const args =
+      job.kind === 'export'
+        ? ['scripts/shorts/export.mjs', job.clip, job.edit!, '--url', baseUrl]
+        : ['scripts/shorts/render.mjs', job.clip, '--formats', (job.formats ?? ['landscape']).join(','), '--url', baseUrl, ...(job.hpbars == null ? [] : ['--hpbars', job.hpbars ? '1' : '0']), ...(job.vsintro == null ? [] : ['--vsintro', job.vsintro ? '1' : '0']), ...(job.panels == null ? [] : ['--panels', job.panels ? '1' : '0']), ...(job.force ? ['--force'] : [])];
+    log(job.kind === 'export' ? `exporting ${job.clip} / ${job.edit}` : `rendering ${job.clip} (${(job.formats ?? ['landscape']).join(' + ')})`);
+    const child = spawn(process.execPath, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
     const lines = (prefix: string) => {
       let buf = '';
       return (c: Buffer) => {
         buf += c;
         const parts = buf.split(/\r?\n/);
         buf = parts.pop() ?? '';
-        for (const l of parts) if (l.trim()) log(`${prefix}${l}`);
+        for (const l of parts) {
+          const pm = /^PROGRESS (\d+)\/(\d+)/.exec(l);
+          if (pm) job.progress = { done: Number(pm[1]), total: Number(pm[2]) };
+          else if (l.trim()) log(`${prefix}${l}`);
+        }
       };
     };
     child.stdout.on('data', lines(''));
     child.stderr.on('data', lines('ERR '));
     const finish = (ok: boolean, why: string) => {
       if (current !== job) return;
-      log(ok ? `rendered ${job.clip}` : `render of ${job.clip} FAILED (${why}); continuing`);
-      recent.unshift({ clip: job.clip, ok, at: new Date().toISOString() });
+      log(ok ? `finished ${job.clip}${job.edit ? ' / ' + job.edit : ''}` : `${job.kind} of ${job.clip} FAILED (${why}); continuing`);
+      recent.unshift({ clip: job.clip, ok, at: new Date().toISOString(), edit: job.edit });
       recent.length = Math.min(recent.length, 20);
       current = null;
       pump();
@@ -93,11 +125,13 @@ export function clipsDevServer(): Plugin {
     child.on('close', (code) => finish(code === 0, `exit ${code}`));
   }
 
-  function enqueue(clip: string): void {
-    if (current?.clip === clip || queue.some((j) => j.clip === clip)) return;
-    queue.push({ clip });
-    log(`queued ${clip} (${queue.length} waiting)`);
+  function enqueue(job: RenderJob): boolean {
+    const same = (j: RenderJob) => j.clip === job.clip && j.kind === job.kind && j.edit === job.edit;
+    if ((current && same(current)) || queue.some(same)) return false;
+    queue.push(job);
+    log(`queued ${job.kind} ${job.clip}${job.edit ? ' / ' + job.edit : ''} (${queue.length} waiting)`);
     pump();
+    return true;
   }
 
   /** battle music WAV of `seconds` (cached under clips/videos/music/) */
@@ -146,9 +180,11 @@ export function clipsDevServer(): Plugin {
   function deleteVideos(clip: string, format: 'short' | 'landscape' | null): string[] {
     if (current?.clip === clip || queue.some((j) => j.clip === clip)) throw new Error('this clip is still rendering');
     if (mixing.some((j) => j.video.startsWith(clip + '.'))) throw new Error('a music mix of this clip is running');
-    const prefixes = format ? [`${clip}.${format}.`] : [`${clip}.short.`, `${clip}.landscape.`];
+    // landscape owns the master (<clip>.master.*); no format = everything of the clip, edits included
+    const prefixes = format === 'short' ? [`${clip}.short.`] : format === 'landscape' ? [`${clip}.landscape.`, `${clip}.master.`] : [`${clip}.short.`, `${clip}.landscape.`, `${clip}.master.`, `${clip}.edit-`];
     const gone = (existsSync(videos) ? readdirSync(videos) : []).filter((n) => prefixes.some((p) => n.startsWith(p)));
     for (const n of gone) rmSync(join(videos, n), { force: true });
+    if (!format && existsSync(join(videos, 'edits'))) for (const n of readdirSync(join(videos, 'edits')).filter((x) => x.startsWith(clip + '.'))) rmSync(join(videos, 'edits', n), { force: true });
     if (!format && existsSync(join(dir, `${clip}.json`))) {
       rmSync(join(dir, `${clip}.json`), { force: true });
       gone.push(`clips/${clip}.json`);
@@ -183,6 +219,16 @@ export function clipsDevServer(): Plugin {
           .map((n) => ({ track: n.slice(prefix.length, -4), file: n, bytes: statSync(join(videos, n)).size }));
         v.sfx = names.includes(`${e.clip}.${v.format}.sfx.wav`);
       }
+    for (const e of entries as unknown as { clip: string; edits?: unknown[]; hasMaster?: boolean; hpbars?: boolean | null }[]) {
+      e.hasMaster = names.includes(`${e.clip}.master.mp4`) && names.includes(`${e.clip}.master.json`);
+      const saved = existsSync(join(videos, 'edits')) ? readdirSync(join(videos, 'edits')).filter((n) => n.startsWith(e.clip + '.') && n.endsWith('.json')) : [];
+      e.edits = saved.map((n) => {
+        const nm = n.slice(e.clip.length + 1, -5);
+        const file = `${e.clip}.edit-${nm}.mp4`;
+        const has = names.includes(file);
+        return { name: nm, file: has ? file : null, poster: names.includes(`${e.clip}.edit-${nm}.jpg`) ? `${e.clip}.edit-${nm}.jpg` : null, bytes: has ? statSync(join(videos, file)).size : 0, saved: statSync(join(videos, 'edits', n)).mtime.toISOString() };
+      });
+    }
     return JSON.stringify(entries);
   }
 
@@ -247,7 +293,7 @@ export function clipsDevServer(): Plugin {
               mkdirSync(dir, { recursive: true });
               writeFileSync(join(dir, file), body);
               const clip = file.replace(/\.json$/, '');
-              if (autoRender) enqueue(clip);
+              if (autoRender) enqueue({ clip, kind: 'render', formats: ['landscape'] });
               res.end(JSON.stringify({ saved: `clips/${file}`, rendering: autoRender }));
             } catch (e) {
               res.statusCode = 400;
@@ -331,6 +377,98 @@ export function clipsDevServer(): Plugin {
               res.end(JSON.stringify({ error: (e as Error).message }));
             }
           });
+        } else if (path === '/edit' || path === '/export') {
+          res.setHeader('content-type', 'text/html; charset=utf-8');
+          res.end(readFileSync(join(cwd, 'scripts', 'shorts', path === '/edit' ? 'editor.html' : 'export.html')));
+        } else if (path === '/editCore.cjs') {
+          res.setHeader('content-type', 'text/javascript; charset=utf-8');
+          res.end(readFileSync(join(cwd, 'scripts', 'shorts', 'editCore.cjs')));
+        } else if (path === '/render' && req.method === 'POST') {
+          void readBody(req).then((raw) => {
+            res.setHeader('content-type', 'application/json');
+            try {
+              const b = JSON.parse(raw) as { clip?: unknown; formats?: unknown; hpbars?: unknown; vsintro?: unknown; panels?: unknown };
+              const clip = String(b.clip ?? '');
+              const formats = (Array.isArray(b.formats) ? b.formats.map(String) : ['landscape']).filter((f) => f === 'landscape' || f === 'short');
+              if (!/^[\w-]+$/.test(clip) || !existsSync(join(dir, `${clip}.json`)) || !formats.length) throw new Error('unknown clip or format');
+              const queued = enqueue({ clip, kind: 'render', formats, hpbars: b.hpbars == null ? undefined : !!b.hpbars, vsintro: b.vsintro == null ? undefined : !!b.vsintro, panels: b.panels == null ? undefined : !!b.panels, force: true
+ });
+
+              res.end(JSON.stringify({ queued }));
+            } catch (e) {
+              res.statusCode = 400;
+              res.end(JSON.stringify({ error: (e as Error).message }));
+            }
+          });
+        } else if (path === '/edits' && req.method === 'POST') {
+          void readBody(req).then((raw) => {
+            res.setHeader('content-type', 'application/json');
+            try {
+              const b = JSON.parse(raw) as { clip?: unknown; name?: unknown; edit?: unknown };
+              const clip = String(b.clip ?? '');
+              const name = String(b.name ?? '');
+              if (!/^[\w-]+$/.test(clip) || !/^[a-z0-9-]{1,40}$/.test(name) || typeof b.edit !== 'object' || !b.edit) throw new Error('bad clip, edit name (a-z 0-9 -) or body');
+              mkdirSync(join(videos, 'edits'), { recursive: true });
+              writeFileSync(join(videos, 'edits', `${clip}.${name}.json`), JSON.stringify(b.edit, null, 1));
+              res.end(JSON.stringify({ saved: `clips/videos/edits/${clip}.${name}.json` }));
+            } catch (e) {
+              res.statusCode = 400;
+              res.end(JSON.stringify({ error: (e as Error).message }));
+            }
+          });
+        } else if (path === '/edits/delete' && req.method === 'POST') {
+          void readBody(req).then((raw) => {
+            res.setHeader('content-type', 'application/json');
+            try {
+              const b = JSON.parse(raw) as { clip?: unknown; name?: unknown };
+              const clip = String(b.clip ?? '');
+              const name = String(b.name ?? '');
+              if (!/^[\w-]+$/.test(clip) || !/^[a-z0-9-]{1,40}$/.test(name)) throw new Error('bad clip or edit name');
+              if (current?.kind === 'export' && current.clip === clip && current.edit === name) throw new Error('this edit is exporting');
+              for (const f of [join(videos, 'edits', `${clip}.${name}.json`), join(videos, `${clip}.edit-${name}.mp4`), join(videos, `${clip}.edit-${name}.jpg`)]) rmSync(f, { force: true });
+              res.end(JSON.stringify({ deleted: name }));
+            } catch (e) {
+              res.statusCode = 400;
+              res.end(JSON.stringify({ error: (e as Error).message }));
+            }
+          });
+        } else if (/^\/edits\/[\w.-]+\.json$/.test(path)) {
+          res.removeHeader('cache-control');
+          res.setHeader('cache-control', 'no-store');
+          sendFile(req, res, join(videos, 'edits', basename(path)));
+        } else if (path === '/exports' && req.method === 'POST') {
+          void readBody(req).then((raw) => {
+            res.setHeader('content-type', 'application/json');
+            try {
+              const b = JSON.parse(raw) as { clip?: unknown; name?: unknown };
+              const clip = String(b.clip ?? '');
+              const name = String(b.name ?? '');
+              if (!/^[\w-]+$/.test(clip) || !/^[a-z0-9-]{1,40}$/.test(name)) throw new Error('bad clip or edit name');
+              if (!existsSync(join(videos, 'edits', `${clip}.${name}.json`))) throw new Error('save the edit first');
+              if (!existsSync(join(videos, `${clip}.master.mp4`))) throw new Error('no master render of this clip yet');
+              res.end(JSON.stringify({ queued: enqueue({ clip, kind: 'export', edit: name }) }));
+            } catch (e) {
+              res.statusCode = 400;
+              res.end(JSON.stringify({ error: (e as Error).message }));
+            }
+          });
+        } else if (/^\/musicfull\/[a-z0-9-]+\.wav$/.test(path)) {
+          const id = path.slice(11, -4);
+          const secs = Math.min(600, Math.max(5, Math.ceil(Number(new URL(req.url ?? '/', 'http://x').searchParams.get('s')) || 30)));
+          if (!isTrackId(id) || id === 'none') {
+            res.statusCode = 404;
+            res.end('unknown track');
+            return;
+          }
+          serial(() => musicWav(id, secs, `${id}-${secs * 10}.wav`))
+            .then((file) => {
+              res.removeHeader('cache-control');
+              sendFile(req, res, file);
+            })
+            .catch((e: Error) => {
+              res.statusCode = 500;
+              res.end(e.message);
+            });
         } else if (/^\/music\/[a-z0-9-]+\.wav$/.test(path)) {
           const id = path.slice(7, -4);
           if (!isTrackId(id) || id === 'none') {

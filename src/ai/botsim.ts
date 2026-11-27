@@ -27,6 +27,8 @@ export function runBotSim(opts: {
   /** heroes for the first bots (M9) */
   heroes?: string[];
   heroPowers?: boolean;
+  /** keep the round-start countdown (default off: balance numbers measure the fight only) */
+  countdown?: boolean;
   /** called around every match.step (the dev clip recorder test records through it) */
   observe?: { before?(match: Match, intents: Intent[]): void; after?(match: Match): void };
 }): SimReport {
@@ -42,8 +44,11 @@ export function runBotSim(opts: {
     const match = new Match({
       mapId: opts.map,
       mode: 'brawl',
+      countdown: opts.countdown ?? false,
+
       fighters,
       roundsToWin: 99,
+
       friendlyFire: false,
       weaponSpawnRate: 1,
       seed: opts.seed + m * 101,

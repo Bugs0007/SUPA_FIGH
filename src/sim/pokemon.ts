@@ -1,6 +1,8 @@
 import { applyHit, sameTeam } from './combat';
 import { AIR_ACCEL, BLOCK, DT, FIGHTER_H, FIGHTER_W, GRAVITY, GROUND_ACCEL, GROUND_DECEL, JUMP_VEL, MAX_FALL, SPRINT_COOLDOWN, SPRINT_TAP_WINDOW } from './constants';
 import { POWER_ORB } from './data/heroes';
+import { PARTNER_ULT_CD } from './data/pokemon';
+export { PARTNER_ULT_CD };
 import { createPokemon, POKE_BALL, pokemonEvolutionTime, pokemonStage, POKEMON_DAMAGE, POKEMON_TIMING, TRAINER_HP, trainerTeam, type PokemonMove, type PokemonSpecies, type PokemonState, type TrainerPartner, type TrainerState } from './data/pokemon';
 import { createFighter, cycleWeapon, sprintMul, type Fighter } from './fighter';
 import { outOfWorld } from './fall';
@@ -383,7 +385,7 @@ export function stepTrainer(w: World, owner: Fighter, input: Intent, edge: Comma
       partnerGuard(f, false);
     }
     if ((abilityP && input.kick || kickP && input.ability) && t.ultimateCd <= 0) {
-      t.ultimateCd = 5.5;
+      t.ultimateCd = PARTNER_ULT_CD;
       command(w, owner, f, 'ultimate');
     } else if (abilityP && t.shotCd <= 0) {
       t.shotCd = 0.85;

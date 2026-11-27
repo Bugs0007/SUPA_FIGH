@@ -8,12 +8,16 @@ import { HEROES } from '../../src/sim/data/heroes';
 import { applyHit } from '../../src/sim/combat';
 import type { SimEvent } from '../../src/sim/events';
 import type { Fighter } from '../../src/sim/fighter';
-import { clonesOf, summonClones, transform } from '../../src/sim/hero';
+import { clonesOf, summonClones, transform as bankForm, revealForm } from '../../src/sim/hero';
 import { emptyIntent, packIntent, unpackIntent, type Intent } from '../../src/sim/intent';
 import { getMap } from '../../src/sim/map/maps';
 import { RoundRecording } from '../../src/sim/replay';
 import { World } from '../../src/sim/world';
 import { FLAT, intent, run, spec } from './helpers';
+
+/** an orb, and the form shown at once (in a match orbs only bank a form until the ultimate fires; these tests are about the form,
+    so the first form also comes with a charged ultimate, as orbs used to give) */
+const transform = (...a: Parameters<typeof bankForm>): number => { const first = a[1].power !== 'hero'; const l = bankForm(...a); revealForm(...a); if (first) a[1].specialCd = 0; return l; };
 
 const N = HEROES.naruto.base.dash!;
 const S = HEROES.sasuke.base.dash!;
@@ -218,7 +222,7 @@ describe('Rasengan / Chidori clash with forms', () => {
     for (let i = 0; i < sl; i++) transform(w, s);
     const formHp = { n: n.formHp, s: s.formHp };
     const ev: SimEvent[] = [];
-    for (let t = 0; t < 60 && n.hp === n.maxHp && n.formHp === formHp.n; t++) {
+    for (let t = 0; t < 120 && n.hp === n.maxHp && n.formHp === formHp.n; t++) {
       w.step(w.fighters.map((f) => intent(f.master < 0 ? { ability: true } : {})));
       ev.push(...w.events);
       w.events.length = 0;
@@ -226,7 +230,7 @@ describe('Rasengan / Chidori clash with forms', () => {
     return { w, n, s, ev, formHp };
   }
 
-  it('Naruto in form 2 vs a base Sasuke: the average damage, the stronger (form-scaled) Rasengan push, and stun only for Naruto', () => {
+  it('Naruto in form 2 vs a base Sasuke: the average damage, the stronger (form-scaled) Rasengan push, and both knocked down', () => {
     const out = [false, true].map((swap) => {
       const { n, s, ev, formHp } = clash(2, 0, swap);
       expect(ev.filter((e) => e.t === 'clash')).toHaveLength(1);
@@ -240,9 +244,8 @@ describe('Rasengan / Chidori clash with forms', () => {
       const lostN = n.maxHp - n.hp + (formHp.n - n.formHp);
       const lostS = s.maxHp - s.hp + (formHp.s - s.formHp);
       expect(lostN).toBeCloseTo(lostS, 6);
-      expect(n.state).toBe('flinch');
-      expect(n.flinchTime).toBe(S.stun);
-      expect(s.state).not.toBe('flinch');
+      expect(n.state).toBe('knockdown');
+      expect(s.state).toBe('knockdown');
       expect(n.vx).toBeCloseTo(-s.vx, 6);
       expect(n.vy).toBeCloseTo(s.vy, 6);
       expect(Math.abs(n.vx)).toBeGreaterThan(N.knockX); // form-scaled knockback

@@ -10,7 +10,7 @@ import { World } from '../../src/sim/world';
 import { FLAT, intent, spec } from './helpers';
 
 const FLOOR = 144;
-const hero = (name: string, id: string, startForm = 0): FighterSpawn => ({ ...spec(name), isBot: true, hero: id, startForm });
+const hero = (name: string, id: string, startForm = 0): FighterSpawn => ({ ...spec(name), isBot: true, hero: id, startForm, showForm: true });
 
 /** A bot (fighter 0) and a scripted fighter (1) facing each other on the flat map; the scripted one can't die. */
 function duel(bot: FighterSpawn, other: FighterSpawn, bx: number, ox: number, seed = 4): World {
@@ -66,6 +66,7 @@ describe('hero bots use their moves at every range', () => {
   ] as const)('%s dashes its %s point-blank', (id, weapon) => {
     const w = duel(hero('bot', id), spec('dummy'), 100, 114);
     const [f, d] = w.fighters;
+    f.airCd = 1e9; // this test is about the dash, not the air launch combo
     const bot = new BotController(() => w, 0, { difficulty: 'hard', seed: 3 });
     let formedClose = false;
     let landed = false;
@@ -85,6 +86,7 @@ describe('hero bots use their moves at every range', () => {
     const closeHits = [3, 4, 5, 6].filter((seed) => {
       const w = duel(hero('bot', 'naruto', 4), spec('dummy'), 100, 120);
       const [f, d] = w.fighters;
+      f.specialCd = 0; // a start-form ultimate begins empty; this test is about when the bot fires it
       const bot = new BotController(() => w, 0, { difficulty: 'hard', seed });
       let startedClose = false;
       let hit = false;
@@ -196,8 +198,8 @@ describe('top-form Naruto vs Sasuke bots', () => {
     const match = new Match({
       mapId: 'test', mode: 'brawl', roundsToWin: 99, friendlyFire: false, weaponSpawnRate: 0, seed: 11, heroPowers: false,
       fighters: [
-        { name: 'NAR', team: 0, isBot: true, upJumps: false, hero: 'naruto', startForm: 4 },
-        { name: 'SAS', team: 0, isBot: true, upJumps: false, hero: 'sasuke', startForm: 4 },
+        { name: 'NAR', team: 0, isBot: true, upJumps: false, hero: 'naruto', startForm: 4, showForm: true },
+        { name: 'SAS', team: 0, isBot: true, upJumps: false, hero: 'sasuke', startForm: 4, showForm: true },
       ],
     } as ConstructorParameters<typeof Match>[0]);
     const bots = match.world.fighters.map((f: Fighter, i: number) => new BotController(() => match.world, i, { difficulty: 'hard', seed: 5, clone: f.master >= 0 }));
@@ -219,5 +221,33 @@ describe('top-form Naruto vs Sasuke bots', () => {
     expect(total).toBeGreaterThan(300);
     expect(combo / total).toBeLessThanOrEqual(0.5);
     expect(moves).toBeGreaterThan(20);
+  });
+});
+
+describe('ultimate vs ultimate', () => {
+  it.each([['sasuke', 'naruto'], ['naruto', 'sasuke']])('a %s bot with its ultimate charged answers the %s ultimate with its own (and transforms)', (me, them) => {
+    const banked = (name: string, id: string): FighterSpawn => ({ ...spec(name), isBot: true, hero: id, startForm: 4 });
+    const w = duel(banked('bot', me), { ...banked('them', them), isBot: false }, 100, 420);
+    const [f, o] = w.fighters;
+    const bot = new BotController(() => w, 0, { difficulty: 'normal', seed: 3 });
+    let theirs = -1;
+    let mine = -1;
+    play(w, bot, 120, (t) => {
+      // both ultimates come ready together; the scripted one fires first (bots react, they don't predict)
+      if (t === 10) { f.specialCd = 0; o.specialCd = 0; }
+      return t === 10 || t === 11 ? { ability: true, kick: true } : {};
+    }, (ev, t) => {
+      for (const e of ev) if (e.t === 'superStart') {
+        if (e.f === 1 && theirs < 0) theirs = t;
+        if (e.f === 0 && mine < 0) mine = t;
+      }
+      // (no ultimate of its own before theirs, and free to act when theirs starts: no dash or combo under way)
+      if (t < 10) { f.specialCd = Math.max(f.specialCd, 1); f.baseCd = f.secondCd = f.formComboCd = 9; }
+      return mine >= 0 && theirs >= 0;
+    });
+    expect(theirs).toBeGreaterThanOrEqual(10);
+    expect(mine).toBeGreaterThanOrEqual(theirs);
+    expect(mine - theirs).toBeLessThan(20);
+    expect(f.powerLevel).toBe(4);
   });
 });

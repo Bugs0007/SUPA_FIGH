@@ -63,6 +63,8 @@ export class Predictor {
   tick = 0;
   /** have the server's clock (from snapshots): inputs can be stamped */
   clockReady = false;
+  /** the server is in its round-start countdown: its world is frozen, so the sandbox does not step either */
+  frozen = false;
   /** have a pred from the server: the sandbox is meaningful */
   ready = false;
   /** ticks of safety added to the lead; grows when the server reports late controls */
@@ -180,7 +182,9 @@ export class Predictor {
 
   /** One tick of the sandbox: what World.step does for the things that matter to our fighters. */
   private step(tick: number): void {
+    if (this.frozen) return;
     const w = this.world!;
+
     w.tick = tick;
     w.time = tick * DT;
     updateGimmicks(w);

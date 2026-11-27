@@ -47,6 +47,7 @@ import {
   LEDGE_CLIMB_TIME,
   HEALTH_MULT,
   MAX_FALL,
+  CRASH,
   MAX_HP,
   ROLL_IFRAMES,
   ROLL_SPEED,
@@ -60,7 +61,7 @@ import {
   TILE,
   FALL_DAMAGE_SPEED,
 } from './constants';
-import { applyHit, killFighter, sameTeam } from './combat';
+import { applyHit, hitWasBlocked, killFighter, sameTeam } from './combat';
 import {
   AIR_KICK,
   CARRY,
@@ -76,9 +77,11 @@ import {
   type ThrowStats,
   type WeaponDef,
 } from './data/weapons';
-import { FORM_HP, FORM_COMBO, DRAGON_FIST, bombRange, bombSpeed, bombWindup, CLONE_SLINGSHOT, JET_BAZOOKA, KIRIN, gokuFormComboName, heroDef, heroHasFormCombo, HOLD_FLY, maxLevel, STAMINA, SUPER_WINDOW, superFistFor, type BaseAbility } from './data/heroes';
+import { POWER_UP, AIR_LAUNCH, airLaunchOf, type AirFollow,
+ airParryChance, LUFFY_ULT, formHpOf, ultCooldown, FORM_COMBO, SLING, BLINK_CHAIN, DRAGON_FIST, bombRange, bombSpeed, bombWindup, CLONE_SLINGSHOT, JET_BAZOOKA, KIRIN, gokuFormComboName, heroDef, heroHasFormCombo, HOLD_FLY, maxLevel, STAMINA, SUPER_WINDOW, superFistFor, type BaseAbility } from './data/heroes';
 import { rosterSpecial } from './data/rosterSpecials';
 import { beginRosterSpecial, stepRosterSpecial } from './rosterSpecial';
+import { eyeForceStep } from './jirenMoves';
 import {
   ability,
   baseAbility,
@@ -95,6 +98,7 @@ import {
   superGuard,
   usesAmaterasu,
   aimUltimate,
+  incomingThreat,
   ultimateTarget,
   avatarShotAngle,
   meleeMuls,
@@ -113,6 +117,10 @@ import {
   stretchAt,
   summonClones,
   transformed,
+  revealForm,
+  powerUpReady,
+  ultLevel,
+
   updatePower,
   type Grip,
 } from './hero';
@@ -123,6 +131,7 @@ import { conveyorPush, useCannon } from './gimmicks';
 import { copyIntent, emptyIntent, type Intent } from './intent';
 import { hasHeadroom, moveBody, newMoveResult, onOneWayOnly, segmentAabb, type Body, type MoveResult } from './physics';
 import type { World } from './world';
+import { canTeamUlt, comboSlot, startTeamUlt, TEAM_ULT } from './teamUlt';
 import { createPokemon, createTrainer, POKE_BALL, pokemonSpecies, TRAINER_HP, type PokemonSpecies, type PokemonState, type TrainerState } from './data/pokemon';
 import { deployedPartner, selectedPartnerBall, stepPokemon, stepTrainer } from './pokemon';
 
@@ -225,6 +234,32 @@ export interface Fighter extends Body {
   combo: number;
   comboTimer: number;
   comboQueued: boolean;
+  /** combo punches in a row that landed (not blocked) on `comboVictim`: two open the air launch (AIR_LAUNCH) */
+  comboHits: number;
+  comboVictim: number;
+  // air launch combos (AIR_LAUNCH, specialKind 'airLaunch')
+  /** seconds left hanging in the air without gravity (a launched fighter being hit, or the hero hitting it) */
+  airT: number;
+  /** seconds before this hero can launch again */
+  airCd: number;
+  /** seconds left of an air guard asked for with BLOCK while launched (luck decides if it parries the follow-up) */
+  airGuardT: number;
+  /** Ultra Instinct (UI_DODGE): seconds until the next dodge roll, seconds all hits are ignored after a dodge, counter time left */
+  uiCd: number;
+  /** Ichigo's Zangetsu Rush (PUNCH + KICK) cooldown */
+  rushCd: number;
+  uiDodgeT: number;
+  uiCounterT: number;
+  /** reversals so far in this air exchange (a launch after a parried follow-up) */
+  airChain: number;
+  /** a Chidori dash that is the follow-up of an air launch: aimed at `lockOn`, held to full length */
+  airLock: boolean;
+  /** Sasuke's air combo: this Chidori dash only carries him up to the launched enemy (no damage, the combo goes on) */
+  airCarry: boolean;
+  /** count of launches this fighter started (tells one sequence from the next) */
+  airSeq: number;
+  /** air combo hits landed in the current sequence */
+  airHits: number;
   swingHit: number[];
   airKick: boolean;
   // grab
@@ -283,8 +318,19 @@ export interface Fighter extends Body {
   skinHero: string;
   /** power state: '' | 'hero' (transformed, see powerLevel) | 'boost' (generic boost from a power orb) */
   power: string;
-  /** hero form level 1..N while power === 'hero' (D58) */
+  /** hero form level shown, 1..N while transformed (D58); 0 while the form is only banked */
   powerLevel: number;
+  /**
+   * form level banked by a start form or eaten orbs (its form health is already there): the form shows, and
+   * powerLevel catches up, when the ultimate next fires (hero.ts revealForm)
+   */
+  formBank: number;
+  /** seconds until the power-up is ready (POWER_UP in data/heroes.ts); it only matters while formBank > powerLevel */
+  puCd: number;
+  /** seconds left in which the second chord button still counts as pressed together with the first (BLOCK + PUNCH) */
+  puWin: number;
+  /** after a power-up: BLOCK stays released-until-let-go so the chord does not leave the fighter blocking */
+  puLock: boolean;
   /** form health: stacked on top of hp, FORM_HP per level; the form ends at 0 (D61) */
   formHp: number;
   /** flying by holding Up (final forms): ends when Up is released */
@@ -296,6 +342,20 @@ export interface Fighter extends Body {
   /** special attack cooldown */
   specialCd: number;
   formComboCd: number;
+  /** slingshots thrown in this air sequence (0 on the ground), seconds a chain is still allowed after a sling ends in the air, the clash cooldown, a quick (chained / answering) wind-up */
+  slingChain: number;
+  slingGrace: number;
+  slingClashCd: number;
+  /** the current sling goes where a held direction pointed (no auto-lock, no orb search) */
+  slingDir: boolean;
+  /** Luffy ultimate: the player held Up / Down at the start (manual aim), else it auto-targets at the release */
+  ultManual: boolean;
+  /** the telegraph found a target (its aim point is anchorX / anchorY) */
+  ultAimed: boolean;
+  slingQuick: boolean;
+  /** Goku: blinks in a row, and the seconds left to continue the chain */
+  blinkChain: number;
+  blinkChainT: number;
   cloneRecallHold: number;
   jetMode: '' | 'kick' | 'sling';
   jetAnchorX:number;
@@ -305,7 +365,7 @@ export interface Fighter extends Body {
   /** 'special' state sub-kind (powered specials + hero base abilities, D51) */
   /** the enemy an ultimate is locked onto (-1 = none) */
   lockOn: number;
-  specialKind: '' | 'formCombo' | 'dragonFist' | 'rosterSpecial' | 'cast' | 'rasengan' | 'pistol' | 'rocket' | 'swing' | 'beamCharge' | 'beam' | 'superCharge' | 'superBeam' | 'gatling' | 'bomb' | 'superFist' | 'blink' | 'fireball';
+  specialKind: '' | 'ultCharge' | 'powerUp' | 'airLaunch' | 'formCombo' | 'dragonFist' | 'rosterSpecial' | 'cast' | 'rasengan' | 'pistol' | 'rocket' | 'swing' | 'beamCharge' | 'beam' | 'superCharge' | 'superBeam' | 'gatling' | 'bomb' | 'superFist' | 'blink' | 'fireball' | 'teamUlt';
   /** current stretched arm/leg reach in px (render + stretch hitbox), 0 = normal */
   stretchLen: number;
   /** stretched arm angle (0 = straight ahead, negative = up), right-facing local space */
@@ -369,13 +429,20 @@ export interface FighterSpawn {
   hero?: string;
   /** A Brawlkai fighter can retain its custom body while borrowing a hero move set. */
   abilityHero?: string;
-  /** power-up form the hero starts every life in (0 = base, capped at the hero's top form); ignored for non-heroes and clones */
+  /**
+   * power-up form the hero starts every life with (0 = base, capped at the hero's top form); ignored for non-heroes
+   * and clones. Banked: base looks with that form's health, the form shows when the ultimate first fires.
+   */
   startForm?: number;
+  /** show the start form at once instead of banking it (tools, demos, balance runs - not matches) */
+  showForm?: boolean;
   /** shadow clone slot (added by the World): fighter id of the master */
   master?: number;
   pokemon?: PokemonSpecies;
   pokemonTeam?: readonly PokemonSpecies[];
   companion?: PokemonSpecies;
+  /** custom start spot (feet, map px) picked in Match Setup; snapped to the floor below, ignored if nothing is there */
+  spawnAt?: { x: number; y: number };
 }
 
 export function createFighter(id: number, spec: FighterSpawn, x: number, y: number): Fighter {
@@ -444,6 +511,20 @@ export function createFighter(id: number, spec: FighterSpawn, x: number, y: numb
     fireCooldown: 0,
     kickCooldown: 0,
     combo: 0,
+    comboHits: 0,
+    comboVictim: -1,
+    airT: 0,
+    airCd: 0,
+    airGuardT: 0,
+    uiCd: 0,
+    rushCd: 0,
+    uiDodgeT: 0,
+    uiCounterT: 0,
+    airChain: 0,
+    airLock: false,
+    airCarry: false,
+    airSeq: 0,
+    airHits: 0,
     comboTimer: 0,
     comboQueued: false,
     swingHit: [],
@@ -488,17 +569,25 @@ export function createFighter(id: number, spec: FighterSpawn, x: number, y: numb
     ghostCd: 0,
     hero: hero ? hero.id : '',
     skinHero: spec.hero ? hero?.id ?? '' : '',
-    // a hero can start a round already transformed (Match Setup "START FORM"): same state an orb would give
+    // a START FORM (Match Setup) is banked: the hero starts in base form with that form's health, and transforms
+    // when its ultimate first fires (the same state the orbs would give)
     power: startLevel > 0 ? 'hero' : '',
-    powerLevel: startLevel,
-    formHp: startLevel * FORM_HP,
+    powerLevel: spec.showForm ? startLevel : 0,
+    formBank: startLevel,
+    puCd: startLevel > 0 && !spec.showForm ? POWER_UP.charge : 0,
+    puWin: 0,
+    puLock: false,
+    formHp: startLevel * formHpOf(hero?.id ?? ''),
     flyHold: false,
     powerTime: 0,
     powerMax: 0,
-    powerFull: startLevel > 0,
-    specialCd: 0,
+    powerFull: !!spec.showForm && startLevel > 0,
+
+    // every hero's ultimate starts empty and charges from the start of the round
+    specialCd: hero ? ultCooldown(hero) : 0,
     charge: -1,
     formComboCd: 0,
+    slingChain: 0, slingGrace: 0, slingClashCd: 0, slingDir: false, ultManual: false, ultAimed: false, slingQuick: false, blinkChain: 0, blinkChainT: 0,
     cloneRecallHold: 0,
     jetMode:'',jetAnchorX:0,jetAnchorY:0,
     specialKind: '',
@@ -587,7 +676,7 @@ const approach = (v: number, target: number, delta: number) =>
   v < target ? Math.min(v + delta, target) : Math.max(v - delta, target);
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 
-function setState(f: Fighter, s: FState): void {
+export function setState(f: Fighter, s: FState): void {
   f.state = s;
   f.stateTime = 0;
 }
@@ -684,6 +773,15 @@ export function updateFighter(w: World, f: Fighter, inp: Intent): void {
   if (f.fireCooldown > 0) f.fireCooldown -= dt;
   if (f.kickCooldown > 0) f.kickCooldown -= dt;
   if (f.comboTimer > 0) f.comboTimer -= dt;
+  if (f.airCd > 0) f.airCd -= dt;
+  if (f.airGuardT > 0) f.airGuardT -= dt;
+  if (f.uiCd > 0) f.uiCd -= dt;
+  if (f.rushCd > 0) f.rushCd -= dt;
+  if (f.uiDodgeT > 0) f.uiDodgeT -= dt;
+  if (f.uiCounterT > 0) f.uiCounterT -= dt;
+  // a launched fighter (in the air, reeling) can ask for an air guard against the follow-up hit
+  if (inp.block && !f.prev.block && f.state === 'flinch' && !f.grounded && f.master < 0) f.airGuardT = AIR_LAUNCH.guardWindow;
+
   if (f.coyote > 0) f.coyote -= dt;
   if (f.jumpBuffer > 0) f.jumpBuffer -= dt;
   if (f.dropTimer > 0) f.dropTimer -= dt;
@@ -720,7 +818,7 @@ export function updateFighter(w: World, f: Fighter, inp: Intent): void {
       f.pendingShot = 0;
       setState(f, 'normal');
     }
-  } else heroButtons(w, f, inp, e);
+  } else if (!powerUpChord(w, f, inp, e)) heroButtons(w, f, inp, e);
   if (f.carry >= 0) {
     f.speedMul *= CARRY.speedMul;
     // carrying: every action button throws the prop instead
@@ -730,7 +828,8 @@ export function updateFighter(w: World, f: Fighter, inp: Intent): void {
     }
   }
   // holding BLOCK raises the guard as soon as the fighter can act (any weapon in hand)
-  if (f.state !== 'block' && inp.block && readyToGuard(f)) enterBlock(w, f);
+  if (!inp.block) f.puLock = false;
+  if (f.state !== 'block' && inp.block && !f.puLock && readyToGuard(f)) enterBlock(w, f);
 
   switch (f.state) {
     case 'normal':
@@ -764,9 +863,17 @@ export function updateFighter(w: World, f: Fighter, inp: Intent): void {
       stAim(w, f, inp, e, dt);
       break;
     case 'flinch':
-      f.vx = approach(f.vx, 0, GROUND_DECEL * 0.6 * dt);
-      integrate(w, f, dt);
-      if (f.stateTime >= f.flinchTime) setState(f, 'normal');
+      if (f.airT > 0) {
+        // held up in the air while an air combo lands (no gravity)
+        f.airT -= dt;
+        f.vx = approach(f.vx, 0, AIR_DECEL * 3 * dt);
+        f.vy = approach(f.vy, 0, 2000 * dt);
+        integrate(w, f, dt, false);
+      } else {
+        f.vx = approach(f.vx, 0, GROUND_DECEL * 0.6 * dt);
+        integrate(w, f, dt);
+      }
+      if (f.stateTime >= f.flinchTime && f.airT <= 0) setState(f, 'normal');
       break;
     case 'knockdown':
       stKnockdown(w, f, dt);
@@ -816,12 +923,29 @@ function integrate(w: World, f: Fighter, dt: number, gravity = true): MoveResult
   const wasGrounded = f.grounded;
   const prevY = f.y;
   const thrown = f.state === 'knockdown' && f.thrownBy >= 0;
+  // crash-through platforms (CRASH): a fighter in hit-stun that lands hard on a one-way platform smashes through it
+  const crashing = (f.state === 'flinch' || f.state === 'knockdown') && f.vy >= CRASH.minVy;
+  let crashRow = -1;
+  let crashDamage = 0;
   moveBody(
     w.map,
     f,
     dt,
     {
       ignoreOneWay: f.dropTimer > 0 || f.state === 'climb',
+      onOneWay: crashing
+        ? (tx, ty, speed) => {
+            if (speed < CRASH.minVy) return false;
+            if (ty === crashRow) return true; // (the rest of the platform row he is already going through)
+            crashRow = ty;
+            const tiles = w.crashPlatform(tx, ty);
+            if (tiles === 0) return false;
+            f.vy *= CRASH.keepVy;
+            crashDamage += CRASH.damage;
+            w.emit({ t: 'crash', f: f.id, x: f.x, y: ty * TILE, tiles, speed });
+            return true;
+          }
+        : undefined,
       onSolid: thrown
         ? (tx, ty, _axis, speed) => {
             if (Math.abs(speed) > 150 && w.map.def(tx, ty).breakable) {
@@ -834,6 +958,7 @@ function integrate(w: World, f: Fighter, dt: number, gravity = true): MoveResult
     },
     moveRes,
   );
+  if (crashDamage > 0) applyHit(w, f, { damage: crashDamage, kbX: 0, kbY: 0, attacker: -1, weapon: 'crash', kind: 'splat', ignoreInvuln: true });
   if (w.props.length > 0 || w.gimmicks.movers.length > 0) propContacts(w, f, prevY);
   if (f.grounded) conveyorPush(w, f);
   if (f.grounded) {
@@ -1691,6 +1816,11 @@ function meleeHitbox(w: World, f: Fighter, hit: MeleeHit, weapon: string, kind: 
       y: (t + b) / 2,
     });
     if (connected) {
+      // two combo punches in a row on the same enemy open the air launch (AIR_LAUNCH)
+      if (kind === 'melee' && heroCombo(f) && o.alive && !hitWasBlocked()) {
+        f.comboHits = f.combo > 0 && f.comboVictim === o.id ? f.comboHits + 1 : 1;
+        f.comboVictim = o.id;
+      }
       wearMelee(w, f);
       if (hit.fx || hit.heavy) w.emit({ t: 'heroFx', fx: hit.fx ?? 'ki', heavy: !!hit.heavy, x: f.x + f.facing * (f.w / 2 + hit.range * 0.6), y: (t + b) / 2 });
     }
@@ -1865,7 +1995,19 @@ function canAct(f: Fighter): boolean {
  * fires on its own, so "both at once" doesn't have to be frame-perfect.
  */
 function heroButtons(w: World, f: Fighter, inp: Intent, e: Edges): void {
+  f.slingGrace = Math.max(0, f.slingGrace - DT);
+  f.slingClashCd = Math.max(0, f.slingClashCd - DT);
+  f.blinkChainT = Math.max(0, f.blinkChainT - DT);
+  if (f.blinkChainT <= 0) f.blinkChain = 0;
+  if (f.grounded && !(f.state === 'special' && f.specialKind === 'formCombo')) f.slingChain = 0;
   if (f.carry >= 0) return;
+  // Naruto: ULT + BLOCK together calls the team combo (every ally with an ultimate ready joins him)
+  if (f.hero === 'naruto' && f.master < 0 && inp.ability && inp.kick && inp.block && (e.abilityP || e.kickP) && canAct(f) && canTeamUlt(w, f)) {
+    e.abilityP = e.kickP = e.attackP = false;
+    f.btnBuf1 = f.btnBuf2 = 0;
+    startTeamUlt(w, f);
+    return;
+  }
   f.formComboCd = Math.max(0, f.formComboCd - DT);
   const special = rosterSpecial(f.hero);
   const attackAbility = inp.attack && inp.ability && !inp.kick && (e.attackP || e.abilityP);
@@ -1875,6 +2017,19 @@ function heroButtons(w: World, f: Fighter, inp: Intent, e: Edges): void {
     f.btnBuf1 = f.btnBuf2 = 0;
     if (f.formComboCd <= 0 && (canAct(f) || openingPunch) && beginMove(w, f, inp, 'rosterSpecial')) {
       beginRosterSpecial(w, f, special);
+    }
+    return;
+  }
+  // Ichigo: PUNCH + KICK together = Zangetsu Rush (the old base lunge; the base slot is Shunpo)
+  if (f.hero === 'ichigo' && f.master < 0 && inp.attack && inp.kick && !inp.ability && (e.attackP || e.kickP)) {
+    const dash = baseAbility(f)?.dash;
+    e.attackP = e.kickP = false;
+    f.btnBuf1 = f.btnBuf2 = 0;
+    if (dash && f.rushCd <= 0 && (canAct(f) || openingPunch) && beginMove(w, f, inp, 'rasengan')) {
+      f.rushCd = 2.5;
+      f.recoverAt = 0;
+      aimDash(f, inp);
+      w.emit({ t: 'rasengan', f: f.id, phase: 'form' });
     }
     return;
   }
@@ -1897,10 +2052,26 @@ function heroButtons(w: World, f: Fighter, inp: Intent, e: Edges): void {
   }
   const a1 = e.abilityP;
   const a2 = e.kickP;
+  // two combo punches landed, then the launch button: the air launch combo instead of the ability (AIR_LAUNCH)
+  const air = airLaunchOf(f.hero);
+  if (air && (air.button === 'second' ? a2 : a1) && airLaunchReady(w, f)) {
+    e.abilityP = e.kickP = false;
+    f.btnBuf1 = f.btnBuf2 = 0;
+    startAirLaunch(w, f, w.fighters[f.comboVictim], 0);
+    return;
+  }
   const chord = f.hero === 'naruto'
     ? attackAbility || (inp.attack && inp.kick && (e.attackP || a2 || f.btnBuf2 > 0))
     : inp.attack && inp.ability && (e.attackP || a1 || a2 || f.btnBuf1 > 0 || f.btnBuf2 > 0);
-  if (heroHasFormCombo(f.hero) && (transformed(f) || f.hero === 'sasuke' || f.hero === 'luffy') && f.master < 0 && chord) {
+  // a slingshot chain: thrown again in mid-air (no cooldown, a quick wind-up), at most SLING.max in one air sequence
+  if (chord && slingChainReady(f) && (slingFoe(w, f) || slingDirHeld(f, inp))) {
+    e.attackP = e.abilityP = e.kickP = false;
+    f.btnBuf1 = f.btnBuf2 = 0;
+    startFormCombo(w, f, inp, true);
+    return;
+  }
+  // (the base form has the chord moves too: Naruto's clone slingshot, Goku's Vanish Strike)
+  if (heroHasFormCombo(f.hero) && f.master < 0 && chord) {
     e.attackP = e.abilityP = e.kickP = false;
     f.btnBuf1 = f.btnBuf2 = 0;
     if (f.formComboCd <= 0 && (canAct(f) || openingPunch)) startFormCombo(w, f, inp);
@@ -1908,7 +2079,8 @@ function heroButtons(w: World, f: Fighter, inp: Intent, e: Edges): void {
   }
   e.abilityP = false;
   e.kickP = false;
-  if (!transformed(f)) {
+  // no form shown and none banked: no ultimate, single presses go out at once
+  if (ultLevel(f) === 0) {
     f.btnBuf1 = f.btnBuf2 = 0;
     if (a1) startBase(w, f, inp);
     if (a2) startSecond(w, f, inp);
@@ -1987,15 +2159,24 @@ function startSuper(w: World, f: Fighter, inp: Intent): void {
     return;
   }
   const sp = h.super;
-  const kind = sp.kind === 'bomb' ? 'bomb' : sp.kind === 'fist' ? 'superFist' : 'superCharge';
+  const kind = sp.kind === 'bomb' ? 'bomb' : sp.kind === 'fist' ? 'ultCharge' : 'superCharge';
   if (!beginMove(w, f, inp, kind)) return;
-  f.specialCd = sp.cooldown;
+  // a banked form (start form / orbs) shows now: the hero transforms as its ultimate loads
+  revealForm(w, f);
+  f.specialCd = ultCooldown(h);
+
   if (sp.kind === 'beam') {
     f.charge = 0;
     f.stretchAngle = aimAngle(f, inp);
   }
   if (sp.kind === 'bomb') f.charge = 0; // Reset the idle sentinel so the charging orb is visible.
+  if (sp.kind === 'fist') f.ultManual = !f.isBot && Math.abs(inp.moveY) > 0.5;
+  if (sp.kind === 'fist') { f.lockOn = -1; f.ultAimed = false; }
   if (sp.kind === 'fist') f.stretchAngle = inp.moveY < -0.5 ? (sp.fist?.upAngle ?? -0.5) : inp.moveY > 0.5 && !f.grounded ? (sp.fist?.downAngle ?? 0.5) : 0;
+  if (sp.kind === 'fist') {
+    f.dashAngle = f.stretchAngle;
+    w.emit({ t: 'ultCharge', f: f.id, x: f.x, y: f.y - f.h / 2, p: 0, phase: 'start' });
+  }
   if (sp.kind === 'bomb') {
     if (sp.bomb?.centered) f.lockOn = -1;
     else aimUltimate(w, f, inp.moveY, sp.bomb?.kind, sp.bomb && f.hero === 'naruto' ? Math.max(550, bombRange(f.hero, sp.bomb, f.powerLevel)) : sp.bomb?.range ?? 550, 0.45);
@@ -2007,25 +2188,402 @@ function startSuper(w: World, f: Fighter, inp: Intent): void {
   }
 }
 
-function startFormCombo(w: World, f: Fighter, inp: Intent): void {
+// ------------------------------------------------------------------ air launch combos (AIR_LAUNCH)
+
+/** Two combo punches in a row just landed on an enemy still in reach, and the launch is off cooldown. */
+export function airLaunchReady(w: World, f: Fighter): boolean {
+  if (f.master >= 0 || f.airCd > 0 || f.comboHits < AIR_LAUNCH.hits || !airLaunchOf(f.hero)) return false;
+  if (f.state !== 'melee' && !(f.state === 'normal' && f.comboTimer > 0)) return false;
+  const v = w.fighters[f.comboVictim];
+  const range = (airLaunchOf(f.hero) as { range?: number }).range ?? 60;
+  return !!v && v.alive && !v.gone && !superGuard(v) && v.state !== 'roll' && Math.hypot(v.x - f.x, v.y - f.y) <= range;
+
+}
+
+/**
+ * The launch: the enemy is thrown up (Naruto: a clone's uppercut, Sasuke: Almighty Push) and the hero follows
+ * (stAirLaunch). `chain` counts reversals in this exchange (a launch after a parried follow-up).
+ */
+function startAirLaunch(w: World, f: Fighter, v: Fighter, chain: number): void {
+  f.comboHits = 0;
+  f.airCd = AIR_LAUNCH.cooldown;
+  f.airChain = chain;
+  f.airSeq++;
+  f.airHits = 0;
+  f.airT = 0;
+  f.airLock = false;
+  f.airCarry = false;
+  f.abilT = 0;
+  f.flying = false;
+  f.facing = v.x >= f.x ? 1 : -1;
+  setState(f, 'special');
+  f.specialKind = 'airLaunch';
+  f.lockOn = v.id;
+  f.charge = 0;
+  f.swingHit.length = 0;
+  f.vx = 0;
+  f.vy = Math.min(f.vy, 0);
+  // where the enemy was thrown from (the clone's uppercut / the push is drawn there)
+  f.anchorX = v.x;
+  f.anchorY = v.y;
+  const landed = applyHit(w, v, {
+    damage: AIR_LAUNCH.damage * meleeMuls(f).dmg, kbX: 0, kbY: 0, attacker: f.id, weapon: f.hero + ':launch', kind: 'melee',
+    stun: AIR_LAUNCH.stun, ignoreInvuln: true, x: v.x, y: v.y - v.h / 2,
+  });
+  if (!landed || hitWasBlocked() || !v.alive) {
+    endSpecial(w, f);
+    return;
+  }
+  w.releaseGrab(v);
+  v.state = 'flinch';
+  v.stateTime = 0;
+  v.flinchTime = AIR_LAUNCH.stun;
+  v.flying = false;
+  v.grounded = false;
+  v.airT = 0;
+  v.airGuardT = 0;
+  v.vx = f.facing * AIR_LAUNCH.driftVx;
+  v.vy = AIR_LAUNCH.liftVy;
+  w.emit({ t: 'airLaunch', f: f.id, victim: v.id, hero: f.hero, chain, x: v.x, y: v.y });
+}
+
+/**
+ * The launched enemy's air guard against the follow-up hit: asked for with BLOCK (airGuardT), it parries on luck
+ * alone (AIR_LAUNCH.parryChance). A parry turns the tables: the defender launches the attacker (up to maxChain
+ * reversals), or (a hero without air launches) just knocks it off. Returns true when the follow-up was parried.
+ */
+function tryAirParry(w: World, v: Fighter, a: Fighter): boolean {
+  if (!v.alive || v.gone || v.airGuardT <= 0) return false;
+  v.airGuardT = 0;
+  if (!w.rng.chance(airParryChance(a.airChain))) return false;
+  w.emit({ t: 'parry', victim: v.id, attacker: a.id, x: (v.x + a.x) / 2, y: v.y - v.h / 2 });
+  // the attacker is caught in the air, reeling
+  const chain = a.airChain + 1;
+  a.specialKind = '';
+  a.lockOn = -1;
+  a.airLock = false;
+  a.airCarry = false;
+  a.recoverAt = 0;
+  a.stretchLen = 0;
+  setState(a, 'flinch');
+  a.flinchTime = BLOCK.parryStagger + 0.3;
+  a.vx = a.vy = 0;
+  a.airT = 0.25;
+  setState(v, 'normal');
+  v.airT = 0;
+  v.flinchTime = 0;
+  if (airLaunchOf(v.hero) && chain <= AIR_LAUNCH.maxChain) {
+    w.emit({ t: 'airReverse', f: v.id, victim: a.id, x: v.x, y: v.y - v.h / 2 });
+    startAirLaunch(w, v, a, chain);
+  } else {
+    // the exchange is over: both fighters wait out the launch cooldown
+    a.airCd = Math.max(a.airCd, AIR_LAUNCH.cooldown);
+    v.airCd = Math.max(v.airCd, AIR_LAUNCH.cooldown);
+    a.vx = (a.x >= v.x ? 1 : -1) * 260;
+
+    a.vy = 120;
+    a.airT = 0;
+  }
+  return true;
+}
+
+/** Aim a dash (Sasuke's follow-up Chidori) at where the target will be when the dash gets there. */
+function aimDashAt(f: Fighter, v: Fighter, speed: number): void {
+  const tx0 = v.x, ty0 = v.y - v.h / 2;
+  const sy = f.y - SHOULDER_Y_STAND + 1;
+  const eta = Math.min(0.5, Math.hypot(tx0 - f.x, ty0 - sy) / Math.max(1, speed));
+  const tx = tx0 + v.vx * eta;
+  const ty = ty0 + v.vy * eta + (v.airT > 0 ? 0 : 0.5 * GRAVITY * eta * eta);
+  f.facing = tx >= f.x ? 1 : -1;
+  f.dashAngle = Math.atan2(ty - sy, Math.max(1, Math.abs(tx - f.x)));
+}
+
+/** The air launch follow-up (Naruto: slingshot + 3-hit air combo; Sasuke: the push, then an aimed Chidori). */
+function stAirLaunch(w: World, f: Fighter, dt: number): void {
+  const v = f.lockOn >= 0 ? w.fighters[f.lockOn] : null;
+  const t = f.stateTime;
+  // (a third fighter's hit on the enemy breaks the combo: the enemy is let go and falls on its own)
+  if (!v || !v.alive || v.gone || (v.lastAttacker !== f.id && v.lastAttacker >= 0)) {
+    if (v && v.alive && !v.gone && v.state === 'flinch') v.airT = 0;
+    endSpecial(w, f);
+    integrate(w, f, dt);
+    return;
+  }
+  if (f.hero === 'sasuke') {
+    const s = AIR_LAUNCH.sasuke;
+    if (f.charge === 0 || f.charge === 3) {
+      // Almighty Push (the launch, then the second one): hold still, palm out, while the enemy flies up
+      f.vx = approach(f.vx, 0, GROUND_DECEL * dt);
+      if (!f.grounded) f.vy = Math.min(f.vy, 30);
+      integrate(w, f, dt, f.grounded);
+      f.abilT += dt;
+      if (f.abilT < s.push) return;
+      const d = baseAbility(f)?.dash;
+      if (!d) return endSpecial(w, f);
+      // the Chidori dash, aimed at the enemy: first only a carrier up to them (stRasengan, airCarry), the second time the hit
+      f.specialKind = 'rasengan';
+      f.stateTime = d.windup;
+      f.recoverAt = 0;
+      f.abilT = 0;
+      f.airLock = true;
+      f.airCarry = f.charge === 0;
+      f.swingHit.length = 0;
+      f.baseCd = Math.max(f.baseCd, baseAbility(f)?.cooldown ?? 0);
+      aimDashAt(f, v, d.speed);
+      w.emit({ t: 'rasengan', f: f.id, phase: 'dash' });
+      return;
+    }
+    // the 2-hit air combo (charge 2): hanging beside the enemy; then the second launch (charge 3 = its push)
+    f.abilT += dt;
+    f.vx = f.vy = 0;
+    f.x += (v.x - f.facing * 10 - f.x) * Math.min(1, dt * 18);
+    f.y += (v.y - f.y) * Math.min(1, dt * 18);
+    integrate(w, f, dt, false);
+    const k = f.airHits;
+    if (k < s.hits.length && f.abilT >= (k + 1) * s.gap) {
+      f.airHits++;
+      v.airT = Math.max(v.airT, s.gap * 1.5);
+      applyHit(w, v, { damage: s.hits[k].damage * meleeMuls(f).dmg, kbX: 0, kbY: 0, attacker: f.id, weapon: 'sasuke:combo', kind: 'melee',
+        stun: s.gap * 2 + 0.4, ignoreInvuln: true, x: v.x, y: v.y - v.h / 2 });
+      w.emit({ t: 'swing', f: f.id, weapon: 'sasuke:combo', step: k });
+    }
+    if (f.airHits >= s.hits.length && f.abilT >= s.hits.length * s.gap + 0.1) {
+      // the second air launch: thrown up again (still the same exchange, no new chain step), then the push and the Chidori hit
+      const landed = applyHit(w, v, { damage: s.relaunchDamage * meleeMuls(f).dmg, kbX: 0, kbY: 0, attacker: f.id, weapon: 'sasuke:launch', kind: 'melee',
+        stun: AIR_LAUNCH.stun, ignoreInvuln: true, x: v.x, y: v.y - v.h / 2 });
+      if (!landed || !v.alive) return endSpecial(w, f);
+      v.state = 'flinch';
+      v.stateTime = 0;
+      v.flinchTime = AIR_LAUNCH.stun;
+      v.grounded = false;
+      v.airT = 0;
+      v.airGuardT = 0;
+      v.vx = f.facing * AIR_LAUNCH.driftVx;
+      // (never thrown out of the top of the map: the rise is limited to the room above him)
+      const room = Math.max(0, v.y - v.h - 24);
+      v.vy = -Math.min(-AIR_LAUNCH.liftVy, Math.sqrt(2 * GRAVITY * room));
+      f.charge = 3;
+      f.abilT = 0;
+      f.airSeq++; // (a new launch for the enemy's air guard)
+      w.emit({ t: 'airLaunch', f: f.id, victim: v.id, hero: f.hero, chain: f.airChain, x: v.x, y: v.y });
+    }
+    return;
+  }
+  // Naruto / Luffy / Goku: the wind-up, the way up to the enemy (slingshot / arm pull / blink), then the 3-hit air combo
+  const n = airLaunchOf(f.hero) as AirFollow;
+  if (f.charge === 0) {
+    // a clone swings Naruto round / Luffy cocks his arm / Goku's knee follows through (drawn by the renderer)
+    f.vx = f.vy = 0;
+    integrate(w, f, dt, false);
+    if (t >= n.swing) {
+      f.charge = 1;
+      f.grounded = false;
+      w.emit({ t: 'stretch', f: f.id });
+    }
+    return;
+  }
+  const cx = v.x - f.facing * 10, cy = v.y;
+  if (f.charge === 1 || f.charge === 4) {
+    const el = t - n.swing;
+    let caught = false;
+    if (n.follow === 'blink') {
+      // Instant Transmission: a short charge, then he is next to the enemy (charge 4), a beat later the first hit
+      f.vx = f.vy = 0;
+      f.facing = v.x >= f.x ? 1 : -1;
+      integrate(w, f, dt, false);
+      if (f.charge === 1 && el >= (n.blink ?? 0)) {
+        airBlinkTo(w, f, v);
+        f.charge = 4;
+        f.abilT = 0;
+      } else if (f.charge === 4) {
+        f.abilT += dt;
+        f.x += (cx - f.x) * Math.min(1, dt * 18);
+        f.y += (cy - f.y) * Math.min(1, dt * 18);
+        caught = f.abilT >= (n.arrive ?? 0);
+      }
+    } else {
+      // the rubber arm shoots out and latches on, then reels Luffy in / homing on the enemy until the catch (slingshot)
+      const dx = cx - f.x, dy = cy - f.y, len = Math.hypot(dx, dy) || 1;
+      f.facing = v.x >= f.x ? 1 : -1;
+      const latched = n.follow !== 'pull' || el >= (n.latch ?? 0);
+      f.vx = latched ? (dx / len) * n.speed : 0;
+      f.vy = latched ? (dy / len) * n.speed : 0;
+      integrate(w, f, dt, false);
+      if (n.follow === 'pull') {
+        const sx = f.x + f.facing * 2, sy = f.y - SHOULDER_Y_STAND + 1;
+        const ax = v.x - sx, ay = v.y - v.h / 2 - sy;
+        f.stretchLen = Math.max(0, Math.hypot(ax, ay) * Math.min(1, el / Math.max(0.01, n.latch ?? 0.01)) - f.w / 2);
+        f.stretchAngle = Math.atan2(ay, ax * f.facing);
+      }
+      caught = Math.hypot(v.x - f.x, v.y - f.y) <= n.reach;
+      if (!caught && el > n.chase) endSpecial(w, f);
+    }
+    if (!caught) return;
+    f.stretchLen = 0;
+    if (tryAirParry(w, v, f)) return;
+    f.charge = 2;
+    f.abilT = 0;
+    f.airT = n.hang;
+    v.airT = n.hang;
+    v.vx = v.vy = 0;
+    v.flinchTime = Math.max(v.flinchTime - v.stateTime, n.hang + 0.3) + v.stateTime;
+    applyHit(w, v, { damage: n.catchDamage * meleeMuls(f).dmg, kbX: 0, kbY: 0, attacker: f.id, weapon: f.hero + ':air', kind: 'melee',
+      stun: n.hang + 0.3, ignoreInvuln: true, x: v.x, y: v.y - v.h / 2 });
+    w.emit({ t: 'heroFx', fx: 'ki', heavy: true, x: v.x, y: v.y - v.h / 2 });
+    return;
+  }
+  // the air combo: the hero hangs next to the enemy and lands three hits, the last one knocks them away (Goku: down)
+  f.abilT += dt;
+  f.vx = f.vy = 0;
+  f.x += (cx - f.x) * Math.min(1, dt * 18);
+  f.y += (cy - f.y) * Math.min(1, dt * 18);
+  integrate(w, f, dt, false);
+  const k = f.airHits;
+  if (k < n.hits.length && f.abilT >= (k + 1) * n.gap) {
+    const h = n.hits[k];
+    const last = k === n.hits.length - 1;
+    f.airHits++;
+    v.airT = last ? 0 : Math.max(v.airT, n.gap * 1.5);
+    const hx = h.kbX ?? 0, hy = h.kbY ?? 0;
+    applyHit(w, v, { damage: h.damage * meleeMuls(f).dmg, kbX: f.facing * hx, kbY: hy, attacker: f.id, weapon: f.hero + ':combo', kind: last ? 'kick' : 'melee',
+      stun: last ? 0.5 : n.gap * 2, knockdown: last, ignoreInvuln: true, x: v.x, y: v.y - v.h / 2 });
+    w.emit({ t: 'swing', f: f.id, weapon: f.hero + ':combo', step: last ? 3 : k });
+  }
+  if (f.airHits >= n.hits.length && f.abilT >= n.hits.length * n.gap + 0.18) endSpecial(w, f);
+}
+
+/** Goku's Instant Transmission follow-up: appear beside (or above) the launched enemy, on the first free spot. */
+function airBlinkTo(w: World, f: Fighter, v: Fighter): void {
+  const side = v.x >= f.x ? 1 : -1;
+  const spots = [[v.x - side * 12, v.y], [v.x + side * 12, v.y], [v.x, v.y - 12], [v.x - side * 12, v.y - 14]];
+  let spot = spots[spots.length - 1];
+  for (const s of spots) {
+    if (!w.map.rectSolid(s[0] - f.w / 2, s[1] - f.h, s[0] + f.w / 2, s[1])) { spot = s; break; }
+  }
+  w.emit({ t: 'blink', f: f.id, fromX: f.x, fromY: f.y - 12, toX: spot[0], toY: spot[1] - 12 });
+  f.x = f.px = spot[0];
+  f.y = f.py = spot[1];
+  f.facing = v.x >= f.x ? 1 : -1;
+}
+
+/** A player (not a bot) holds a direction with the movement controls: the slingshot goes that way instead of locking on. */
+export function slingDirHeld(f: Fighter, inp: Intent): boolean {
+  return !f.isBot && (f.hero === 'naruto' || f.hero === 'luffy') && (Math.abs(inp.moveX) > 0.5 || Math.abs(inp.moveY) > 0.5);
+}
+
+/** Naruto / Luffy in the flight of a slingshot (the wind-up is over, he is not the one grabbing). */
+export function slingFlying(o: Fighter): boolean {
+  return (o.hero === 'naruto' || o.hero === 'luffy') && o.master < 0 && o.state === 'special' && o.specialKind === 'formCombo' && o.jetMode !== 'kick' && o.charge === 1;
+}
+
+/** Another hero is winding up or flying a slingshot close by: a sling answering it is a quick one. */
+export function rivalSling(w: World, f: Fighter): Fighter | null {
+  for (const o of w.fighters) {
+    if (o === f || !o.alive || o.gone || sameTeam(f, o) || (o.hero !== 'naruto' && o.hero !== 'luffy') || o.master >= 0) continue;
+    if (o.state !== 'special' || o.specialKind !== 'formCombo' || o.jetMode === 'kick') continue;
+    if (Math.hypot(o.x - f.x, o.y - f.y) <= SLING.counterRange && w.map.clearShot(f.x, f.y - f.h / 2, o.x, o.y - o.h / 2)) return o;
+  }
+  return null;
+}
+
+/** May this hero throw himself again right now (in the flight of a sling, or just after one ended in the air)? */
+export function slingChainReady(f: Fighter): boolean {
+  if (f.master >= 0 || (f.hero !== 'naruto' && f.hero !== 'luffy')) return false;
+  if (f.slingChain < 1 || f.slingChain >= SLING.max || f.grounded) return false;
+  if (f.state === 'special' && f.specialKind === 'formCombo') {
+    const wu = f.hero === 'naruto' ? CLONE_SLINGSHOT.windup : JET_BAZOOKA.windup;
+    return f.jetMode !== 'kick' && f.charge === 1 && f.stateTime >= (f.slingQuick ? SLING.quickWindup : wu) + SLING.minFlight;
+  }
+  return f.state === 'normal' && f.slingGrace > 0;
+}
+
+/** A visible enemy hero (not a clone) in the reach of the sling. */
+export function slingFoe(w: World, f: Fighter): Fighter | null {
+  const range = f.hero === 'luffy' ? JET_BAZOOKA.targetRange : FORM_COMBO.range;
+  let best: Fighter | null = null;
+  let bd = range;
+  for (const o of w.fighters) {
+    if (!o.alive || o.gone || o === f || sameTeam(f, o) || o.master === f.id || o.master >= 0) continue;
+    const d = Math.hypot(o.x - f.x, o.y - f.y);
+    if (d < bd && d > 24 && w.map.clearShot(f.x, f.y - f.h / 2, o.x, o.y - o.h / 2)) { bd = d; best = o; }
+  }
+  return best;
+}
+
+/** Two slingers met in the air: both bounce apart (up and away), ready to sling again (the chain count goes on). */
+function slingClash(w: World, a: Fighter, b: Fighter): void {
+  const dx = a.x - b.x;
+  const len = Math.hypot(dx, a.y - b.y);
+  const nx = Math.abs(dx) > 1 ? Math.sign(dx) : a.id < b.id ? -1 : 1;
+  const n = Math.max(a.slingChain, b.slingChain);
+  const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2 - 10;
+  for (const [s, o, sgn] of [[a, b, 1], [b, a, -1]] as const) {
+    endSpecial(w, s);
+    s.slingGrace = SLING.grace;
+    s.slingClashCd = SLING.clashCd;
+    s.facing = o.x >= s.x ? 1 : -1;
+    s.vx = sgn * nx * SLING.bounce;
+    s.vy = -SLING.bounceUp;
+    s.grounded = false;
+    s.invuln = Math.max(s.invuln, 0.1);
+  }
+  void len;
+  w.emit({ t: 'slingClash', a: a.id, b: b.id, x: mx, y: my, n });
+}
+
+/** Called each tick of a flying sling: meets another flying sling close by. True when they clashed. */
+function slingClashCheck(w: World, f: Fighter): boolean {
+  if (!slingFlying(f) || f.slingClashCd > 0) return false;
+  for (const o of w.fighters) {
+    if (o === f || !o.alive || o.gone || sameTeam(f, o) || !slingFlying(o) || o.slingClashCd > 0) continue;
+    if (Math.hypot(o.x - f.x, o.y - f.y) <= SLING.clashRadius) {
+      slingClash(w, f, o);
+      return true;
+    }
+  }
+  return false;
+}
+
+function startFormCombo(w: World, f: Fighter, inp: Intent, chain = false): void {
   const dragonFist = f.hero === 'goku' && f.powerLevel === DRAGON_FIST.level;
   if (!beginMove(w, f, inp, dragonFist ? 'dragonFist' : 'formCombo')) return;
   f.formComboCd=FORM_COMBO.cooldown;
   f.charge=0;
   f.lockOn=-1;
+  const slinger = f.hero === 'naruto' || f.hero === 'luffy';
+  const rival = slinger && !chain ? rivalSling(w, f) : null;
+  const counter = !!rival;
+  f.slingQuick = chain || counter;
+  // (both slingers are quick when one answers the other: they fly at the same time and can meet)
+  if (rival && rival.charge === 0) rival.slingQuick = true;
+
+  if (slinger) f.slingChain = chain ? f.slingChain + 1 : 1;
+  if (chain) w.emit({ t: 'slingChain', f: f.id, x: f.x, y: f.y - f.h / 2, n: f.slingChain });
   let nearest = f.hero === 'luffy' ? JET_BAZOOKA.targetRange : dragonFist ? DRAGON_FIST.range : FORM_COMBO.range;
   for(const o of w.fighters){
     if(!o.alive||o.gone||o===f||sameTeam(f,o)||o.master===f.id)continue;
     const dist=Math.hypot(o.x-f.x,o.y-f.y);
     if(dist<nearest&&w.map.clearShot(f.x,f.y-f.h/2,o.x,o.y-o.h/2)){nearest=dist;f.lockOn=o.id;}
   }
+  f.slingDir = slingDirHeld(f, inp);
+  // (Luffy with an enemy in grab range keeps the grab-kick; Up with a power orb in reach keeps the orb pull)
+  if (f.slingDir && f.hero === 'luffy' && f.lockOn >= 0 && nearest <= JET_BAZOOKA.closeRange) f.slingDir = false;
+  if (f.slingDir && inp.moveY < -0.5 && Math.abs(inp.moveX) <= 0.5 && w.items.some((i) => i.active && i.weaponId === 'powerorb' && Math.hypot(i.x - f.x, i.y - f.y) <= FORM_COMBO.range)) f.slingDir = false;
+  if (f.slingDir) f.lockOn = -1; // (a held direction: no auto-lock)
   const target=f.lockOn>=0?w.fighters[f.lockOn]:null;
   f.anchorX=target?.x??f.x+f.facing*160;
   f.anchorY=target?.y??(dragonFist ? f.y : f.y-20);
+  if (f.slingDir) {
+    const dl = Math.hypot(inp.moveX, inp.moveY) || 1;
+    const R = f.hero === 'luffy' ? JET_BAZOOKA.anchorRange + 120 : 320;
+    f.anchorX = f.x + (inp.moveX / dl) * R;
+    f.anchorY = f.y - 12 + (inp.moveY / dl) * R;
+    if (Math.abs(inp.moveX) > 0.5) f.facing = inp.moveX > 0 ? 1 : -1;
+  }
   if(f.hero==='naruto'){
     if(f.cloneCount===0)summonClones(w,f);
     // Up selects an orb for traversal; otherwise prefer the enemy, then the nearest orb.
-    let orbDist=target&&inp.moveY>=-.5?0:FORM_COMBO.range;
+    let orbDist=f.slingDir?0:target&&inp.moveY>=-.5?0:FORM_COMBO.range;
     for(const item of w.items)if(item.active&&item.weaponId==='powerorb'){
       const dist=Math.hypot(item.x-f.x,item.y-f.y);
       if(dist<orbDist){orbDist=dist;f.anchorX=item.x;f.anchorY=item.y;f.lockOn=-1;}
@@ -2038,7 +2596,7 @@ function startFormCombo(w: World, f: Fighter, inp: Intent): void {
     if(target&&nearest<=JET_BAZOOKA.closeRange&&target.invuln<=0&&!superGuard(target)&&target.state!=='roll'){
       startGrab(w,f,target);setState(f,'special');f.specialKind='formCombo';f.jetMode='kick';
     }else{
-      for(const orb of w.items)if(orb.active&&orb.weaponId==='powerorb'){
+      if(!f.slingDir)for(const orb of w.items)if(orb.active&&orb.weaponId==='powerorb'){
         const distance=Math.hypot(orb.x-f.x,orb.y-f.y);
         if(distance<nearest){nearest=distance;f.anchorX=orb.x;f.anchorY=orb.y;f.lockOn=-1;}
       }
@@ -2047,10 +2605,15 @@ function startFormCombo(w: World, f: Fighter, inp: Intent): void {
         const found=grabProbe(w,f,-Math.PI+i*Math.PI/8,JET_BAZOOKA.anchorRange);
         if(found&&(!grip||found.len<grip.len))grip=found;
       }
-      if(!grip||(!target&&nearest===JET_BAZOOKA.targetRange)){
+      if((f.slingQuick&&target||f.slingDir)&&!grip){
+        // a chained / answering sling in mid-air: the arm stretches back behind him (no wall needed)
+        grip={x:f.x-f.facing*60,y:f.y-12,len:60} as unknown as Grip;
+      }
+      if(!grip||(!target&&!f.slingDir&&nearest===JET_BAZOOKA.targetRange)){
         f.formComboCd=0;endSpecial(w,f);return;
       }
       f.jetAnchorX=grip.x;f.jetAnchorY=grip.y;
+
       if(f.anchorX!==f.x)f.facing=f.anchorX>f.x?1:-1;
     }
   }
@@ -2110,7 +2673,10 @@ function stDragonFist(w: World, f: Fighter, dt: number): void {
 }
 
 function stJetBazooka(w:World,f:Fighter,inp:Intent,dt:number):void{
-  const data=JET_BAZOOKA,t=f.stateTime;
+  const data0=JET_BAZOOKA,t=f.stateTime;
+  const wu0=f.slingQuick?SLING.quickWindup:data0.windup;
+  const data={...data0,windup:wu0,duration:data0.duration-data0.windup+wu0};
+  if(f.jetMode==='sling'&&f.charge===1&&slingClashCheck(w,f))return;
   if(f.jetMode==='kick'){
     const victim=w.fighters[f.grabTarget];
     if(f.charge===0){
@@ -2140,21 +2706,83 @@ function stJetBazooka(w:World,f:Fighter,inp:Intent,dt:number):void{
     f.charge=1;
     const target=f.lockOn>=0?w.fighters[f.lockOn]:null;
     if(target?.alive&&!target.gone){f.anchorX=target.x;f.anchorY=target.y;}
-    else{
-      const orb=w.items.filter(i=>i.active&&i.weaponId==='powerorb').sort((a,b)=>Math.hypot(a.x-f.anchorX,a.y-f.anchorY)-Math.hypot(b.x-f.anchorX,b.y-f.anchorY))[0];
+    else if(!f.slingDir){
+      const orb=w.items.filter(i=>i.active&&i.weaponId==='powerorb').sort(
+(a,b)=>Math.hypot(a.x-f.anchorX,a.y-f.anchorY)-Math.hypot(b.x-f.anchorX,b.y-f.anchorY))[0];
       if(orb){f.anchorX=orb.x;f.anchorY=orb.y;}
     }
     const dx=f.anchorX-f.x,dy=f.anchorY-f.y,len=Math.hypot(dx,dy)||1;
     f.facing=dx>=0?1:-1;f.vx=dx/len*data.speed;f.vy=dy/len*data.speed-.5*GRAVITY*w.gravityScale*(len/data.speed);f.grounded=false;
   }
   const res=integrate(w,f,dt);
-  for(const o of w.fighters)if(o!==f&&o.alive&&!o.gone&&!sameTeam(f,o)&&!f.swingHit.includes(o.id)&&Math.hypot(o.x-f.x,o.y-f.y)<data.hitRadius){
+  for(const o of w.fighters)if(o!==f&&o.alive&&!o.gone&&!sameTeam(f,o)&&!slingFlying(o)&&!f.swingHit.includes(o.id)&&Math.hypot(o.x-f.x,o.y-f.y)<data.hitRadius){
     f.swingHit.push(o.id);applyHit(w,o,{damage:data.damage*meleeMuls(f).dmg,kbX:f.facing*400,kbY:-140,attacker:f.id,weapon:'luffy:formCombo',kind:'melee',stun:.3,x:o.x,y:o.y-o.h/2});
   }
   if(t>=data.duration||res.wallX!==0||res.ceil||res.landed||Math.hypot(f.x-f.anchorX,f.y-f.anchorY)<12)endSpecial(w,f);
 }
 
+/**
+ * POWER-UP chord: BLOCK + PUNCH pressed together (the second press within POWER_UP.chordWindow of the first, or on the
+ * same tick). Only works for a hero with a ready power-up (powerUpReady); otherwise nothing changes and BLOCK / PUNCH act
+ * as normal. A block raised by the first press is dropped and a punch just started is cancelled, so the chord leaves
+ * neither a guard nor a swing behind. Bots and pads set the same two Intent buttons. Returns true when it starts.
+ */
+function powerUpChord(w: World, f: Fighter, inp: Intent, e: Edges): boolean {
+  if (f.puWin > 0) f.puWin = Math.max(0, f.puWin - DT);
+  const blockP = inp.block && !f.prev.block;
+  if (!blockP && !e.attackP) return false;
+  const both = inp.block && inp.attack;
+  if (!both) {
+    f.puWin = POWER_UP.chordWindow; // the first press opens the window
+    return false;
+  }
+  if (!(f.puWin > 0 || (blockP && e.attackP)) || !powerUpReady(f) || f.carry >= 0 || f.flying) return false;
+  const st = f.state;
+  const free = st === 'normal' || st === 'crouch' || st === 'block' || st === 'aim' ||
+    (st === 'melee' && f.swingHit.length === 0);
+  if (!free || (st === 'block' && f.blockStun > 0)) return false;
+  if (!beginMove(w, f, inp, 'powerUp')) return false;
+  e.attackP = false;
+  f.btnBuf1 = f.btnBuf2 = 0;
+  f.aimHeld = false;
+  f.pendingShot = 0;
+  f.comboQueued = false;
+  f.blockStun = 0;
+  f.parryT = 0;
+  f.puWin = 0;
+  f.puLock = true;
+  f.vx *= 0.3;
+  w.emit({ t: 'powerUp', f: f.id, hero: f.hero, level: f.formBank, phase: 'start', x: f.x, y: f.y });
+  return true;
+}
+
+/** The power-up move: a short windup (immune, see superGuard), then reveal the highest banked level and blast the area. */
+function stPowerUp(w: World, f: Fighter, dt: number): void {
+  const t = f.stateTime;
+  holdStill(f, dt);
+  integrate(w, f, dt);
+  if (t >= POWER_UP.windup && t - dt < POWER_UP.windup) {
+    revealForm(w, f, false); // ALL banked levels at once (form health is already there); no giant spirit, only the ultimate shows it
+
+    f.puCd = 0;
+    const cx = f.x, cy = f.y - f.h / 2;
+    w.emit({ t: 'powerUp', f: f.id, hero: f.hero, level: f.powerLevel, phase: 'burst', x: f.x, y: f.y });
+    for (const o of w.fighters) {
+      if (o === f || !o.alive || o.gone || o.master === f.id || (f.master >= 0 && o.master === f.master) || (!w.settings.friendlyFire && sameTeam(f, o))) continue;
+      const d = Math.hypot(o.x - cx, o.y - o.h / 2 - cy);
+      if (d > POWER_UP.radius) continue;
+      const fall = 1 - 0.5 * (d / POWER_UP.radius);
+      const dir = o.x === f.x ? f.facing : o.x > f.x ? 1 : -1;
+      applyHit(w, o, { damage: POWER_UP.damage, kbX: dir * POWER_UP.knock * fall, kbY: -POWER_UP.knockUp * fall, attacker: f.id,
+        weapon: 'powerUp', kind: 'explosion', stun: 0.35, x: o.x, y: o.y - o.h / 2 });
+    }
+  }
+  if (t >= POWER_UP.windup + POWER_UP.recover) endSpecial(w, f);
+}
+
 function stSpecial(w: World, f: Fighter, inp: Intent, dt: number): void {
+
+  if (f.specialKind === 'powerUp') return stPowerUp(w, f, dt);
   if (f.specialKind === 'dragonFist') return stDragonFist(w, f, dt);
   if (f.specialKind === 'rosterSpecial') {
     const spec = rosterSpecial(f.hero);
@@ -2163,10 +2791,16 @@ function stSpecial(w: World, f: Fighter, inp: Intent, dt: number): void {
     if (!spec || done) endSpecial(w, f);
     return;
   }
+  if (f.specialKind === 'airLaunch') return stAirLaunch(w, f, dt);
   if (f.specialKind === 'formCombo') {
     if(f.hero==='luffy')return stJetBazooka(w,f,inp,dt);
+
     const t = f.stateTime;
-    const timing=f.hero==='naruto'?CLONE_SLINGSHOT:FORM_COMBO;
+    const timing0=f.hero==='naruto'?CLONE_SLINGSHOT:FORM_COMBO;
+    // (a chained / answering sling winds up quickly; the flight keeps its length)
+    const wu0=f.slingQuick&&f.hero==='naruto'?SLING.quickWindup:timing0.windup;
+    const timing={...timing0,windup:wu0,duration:timing0.duration-timing0.windup+wu0};
+    if (f.charge === 1 && slingClashCheck(w, f)) return;
     if (t >= timing.windup && f.charge === 0) {
       f.charge = 1;
       if (f.hero === 'sasuke') w.emit({ t: 'kirinStrike', f: f.id, x: f.anchorX, y: f.anchorY - 11, level: f.powerLevel });
@@ -2188,7 +2822,7 @@ function stSpecial(w: World, f: Fighter, inp: Intent, dt: number): void {
           }
         } else {
           if(f.hero==='naruto'&&target?.alive&&!target.gone){f.anchorX=target.x;f.anchorY=target.y;}
-          if(f.hero==='naruto'&&f.lockOn<0){
+          if(f.hero==='naruto'&&f.lockOn<0&&!f.slingDir){
             const orb=w.items.filter(i=>i.active&&i.weaponId==='powerorb')
               .sort((a,b)=>Math.hypot(a.x-f.anchorX,a.y-f.anchorY)-Math.hypot(b.x-f.anchorX,b.y-f.anchorY))[0];
             if(orb){f.anchorX=orb.x;f.anchorY=orb.y;}
@@ -2202,7 +2836,7 @@ function stSpecial(w: World, f: Fighter, inp: Intent, dt: number): void {
       }
     }
     if (t >= timing.windup && f.hero !== 'sasuke') {
-      for (const o of w.fighters) if (o.alive && !o.gone && o!==f && !sameTeam(f,o) && o.master!==f.id && !f.swingHit.includes(o.id) && Math.hypot(o.x-f.x,o.y-f.y)<FORM_COMBO.radius) {
+      for (const o of w.fighters) if (o.alive && !o.gone && o!==f && !sameTeam(f,o) && o.master!==f.id && !f.swingHit.includes(o.id) && !(f.hero==='naruto'&&slingFlying(o)) && Math.hypot(o.x-f.x,o.y-f.y)<FORM_COMBO.radius) {
         f.swingHit.push(o.id);
         applyHit(w,o,{damage:FORM_COMBO.damage*meleeMuls(f).dmg,kbX:f.facing*300,kbY:-140,attacker:f.id,weapon:f.hero+':formCombo',kind:'melee',stun:.3,x:o.x,y:o.y-o.h/2});
       }
@@ -2237,8 +2871,12 @@ function stSpecial(w: World, f: Fighter, inp: Intent, dt: number): void {
       return stBomb(w, f, dt);
     case 'fireball':
       return stFireball(w, f, dt);
+    case 'ultCharge':
+      return stUltCharge(w, f, dt);
     case 'superFist':
       return stSuperFist(w, f, dt);
+    case 'teamUlt':
+      return stTeamUlt(w, f, inp, dt);
     default:
       // 'cast' (shadow clones) and anything left over: a short recovery
       f.vx = approach(f.vx, 0, (f.grounded ? GROUND_DECEL : AIR_DECEL) * dt);
@@ -2303,7 +2941,7 @@ function stBeam(w: World, f: Fighter, dt: number, isSuper: boolean): void {
   if (t < b.grow + b.hold) {
     // a stronger hero projectile crossing the beam stops it there while it passes (sim/clash.ts)
     const reach = f.beamCut >= 0 ? Math.min(len, f.beamCut) : len;
-    f.stretchLen = beamHits(w, f, f.stretchAngle, reach, half, dmg, knock, f.hero + (isSuper ? ':super' : ':second'), !!b.breakTiles, b.crowdDamageByLevel?.[f.power === 'hero' ? f.powerLevel : 0] ?? 1);
+    f.stretchLen = beamHits(w, f, f.stretchAngle, reach, half, dmg, knock, f.hero + (isSuper ? ':super' : ':second'), !!b.breakTiles, b.crowdDamageByLevel?.[f.power === 'hero' ? f.powerLevel : 0] ?? 1, !isSuper && b.launch && beamPower(b, f.charge) >= b.launch.at ? b.launch.speed : 0);
     f.beamWidth = half;
   } else {
     f.beamWidth = half * Math.max(0, 1 - (t - b.grow - b.hold) / fade);
@@ -2372,6 +3010,51 @@ function stBomb(w: World, f: Fighter, dt: number): void {
   }
 }
 
+/**
+ * The team combo (sim/teamUlt.ts). The leader stands (hovers) and charges; a called ally flies to its place in the stack at its hero's
+ * fastest speed, then hangs there facing the same way. The leader's hands decide the release (he lets go of ULT).
+ */
+function stTeamUlt(w: World, f: Fighter, inp: Intent, dt: number): void {
+  const c = w.combo;
+  const idx = c ? c.members.indexOf(f.id) : -1;
+  if (!c || idx < 0) return endSpecial(w, f);
+  if (idx === 0) {
+    holdStill(f, dt);
+    if (!f.grounded) f.vy = 0;
+    integrate(w, f, dt, f.grounded);
+    if (!(inp.ability && inp.kick)) c.release = true;
+    f.charge = c.phase === 'charge' ? Math.min(1, c.t / TEAM_ULT.chargeMax) : 0;
+    return;
+  }
+  const L = w.fighters[c.members[0]];
+  f.facing = L.facing;
+  const slot = comboSlot(w, c, idx);
+  f.charge = c.phase === 'charge' ? Math.min(1, c.t / TEAM_ULT.chargeMax) : 0;
+  if (c.arrived[idx]) {
+    f.x = slot.x;
+    f.y = slot.y;
+    f.vx = f.vy = 0;
+    f.grounded = false;
+    return;
+  }
+  const dx = slot.x - f.x;
+  const dy = slot.y - f.y;
+  const d = Math.hypot(dx, dy);
+  const speed = TEAM_ULT.joinSpeed[f.hero] ?? TEAM_ULT.joinSpeedDefault;
+  if (d <= TEAM_ULT.arrive + speed * dt * 0.5) {
+    f.x = slot.x;
+    f.y = slot.y;
+    f.vx = f.vy = 0;
+    f.grounded = false;
+    c.arrived[idx] = true;
+    return;
+  }
+  f.vx = (dx / d) * speed;
+  f.vy = (dy / d) * speed;
+  f.grounded = false;
+  integrate(w, f, dt, false);
+}
+
 function stFireball(w: World, f: Fighter, dt: number): void {
   const def = secondAbility(f);
   const s = usesAmaterasu(f) ? def?.amaterasu : def?.fireball;
@@ -2383,6 +3066,75 @@ function stFireball(w: World, f: Fighter, dt: number): void {
     f.charge = -2;
   }
   if (f.stateTime >= s.windup + s.recover) endSpecial(w, f);
+}
+
+/**
+ * Luffy's ultimate aims like Sasuke's arrow: an enemy ultimate in flight is met (so the two clash), else the locked enemy,
+ * else the real enemy (never a shadow clone while a real one is in reach) found by ultimateTarget (also behind him).
+ * Sets facing and the aim point (anchorX / anchorY); false when there is nothing to aim at.
+ */
+export function aimFist(w: World, f: Fighter, range: number): boolean {
+  // an enemy ultimate in flight toward him and within the fist's reach (the soonest one), whatever height: the fist goes at it
+  let threat: ReturnType<typeof incomingThreat> = incomingThreat(w, f, true);
+  if (!threat || threat.tier !== 2) {
+    threat = null;
+    for (const b of w.bullets) {
+      if (!b.active || b.tier !== 2 || Math.abs(b.vx) < 1 || (f.x - b.x) * b.vx <= 0) continue;
+      const o = w.fighters[b.owner];
+      if (!o || o === f || o.master === f.id || f.master === o.id || sameTeam(o, f) || Math.abs(b.x - f.x) > range + 40) continue;
+      if (!threat || Math.abs(b.x - f.x) < Math.abs(threat.x - f.x)) threat = b;
+    }
+  }
+  let tx = 0, ty = 0, found = false;
+  if (threat) {
+    tx = threat.x; ty = threat.y; found = true;
+  } else {
+    let target = f.lockOn >= 0 ? w.fighters[f.lockOn] : null;
+    if (!target || !target.alive || target.gone || target.master >= 0) target = ultimateTarget(w, f, range);
+    if (!target) {
+      f.facing = f.facing === 1 ? -1 : 1;
+      target = ultimateTarget(w, f, range);
+      if (!target) f.facing = f.facing === 1 ? -1 : 1;
+    }
+    if (target) { f.lockOn = target.id; tx = target.x; ty = target.y - target.h / 2; found = true; }
+  }
+  if (!found) return false;
+  f.anchorX = tx;
+  f.anchorY = ty;
+  f.facing = tx >= f.x ? 1 : -1;
+  return true;
+}
+
+/** The telegraph of Luffy's ultimate: he jumps up, the left hand goes over the right shoulder (the arm stretches back, the fist grows), then the fist is released (stSuperFist). */
+function stUltCharge(w: World, f: Fighter, dt: number): void {
+  const s = superFistFor(f.hero, f.powerLevel);
+  if (!s) return endSpecial(w, f);
+  const T = LUFFY_ULT;
+  const t = f.stateTime;
+  f.vx = approach(f.vx, 0, AIR_DECEL * 3 * dt);
+  if (t < T.rise) { f.vy = T.riseVy; f.grounded = false; } else f.vy = 0;
+  integrate(w, f, dt, false);
+  const p = Math.max(0, Math.min(1, (t - T.rise) / T.charge));
+  f.charge = p;
+  // (the aim follows the enemy only until `freeze` of the charge: a late step aside is a dodge)
+  if (!f.ultManual && p < T.freeze) f.ultAimed = aimFist(w, f, s.range + 80);
+  const aimed = !f.ultManual && f.ultAimed;
+  // (the pose: the arm stretched up and back over the shoulder, the fist swelling)
+  f.stretchAngle = -2.5;
+  f.stretchLen = 4 + 30 * p;
+  f.beamWidth = (s.fist ?? 4) * (0.3 + 0.7 * p);
+  if (t - dt < T.rise + T.charge * 0.5 && t >= T.rise + T.charge * 0.5) w.emit({ t: 'ultCharge', f: f.id, x: f.x, y: f.y - f.h / 2, p: 0.5, phase: 'tick' });
+  if (t < T.rise + T.charge) return;
+  // release: aim from where he is now, then the fist goes out at its own speed
+  const sy = f.y - SHOULDER_Y_STAND - 3;
+  if (f.ultManual || !aimed) f.stretchAngle = f.dashAngle;
+  else f.stretchAngle = Math.abs(f.anchorY - sy) < 24 ? 0 : Math.max(-1.3, Math.min(1.3, Math.atan2(f.anchorY - sy, Math.max(1, Math.abs(f.anchorX - f.x))))); // (about level: the arm goes straight and sweeps the whole row)
+  f.specialKind = 'superFist';
+  f.stateTime = 0;
+  f.charge = -1;
+  f.stretchLen = 0;
+  f.swingHit.length = 0;
+  w.emit({ t: 'ultCharge', f: f.id, x: f.x, y: f.y - f.h / 2, p: 1, phase: 'release' });
 }
 
 function stSuperFist(w: World, f: Fighter, dt: number): void {
@@ -2558,10 +3310,13 @@ function startBlink(w: World, f: Fighter, inp: Intent, b: NonNullable<ReturnType
   }
   const fx = f.x;
   const fy = f.y;
-  w.emit({ t: 'blink', f: f.id, fromX: fx, fromY: fy - 12, toX: dest.x, toY: dest.y - 12 });
+  f.blinkChain = f.blinkChainT > 0 ? f.blinkChain + 1 : 1;
+  f.blinkChainT = BLINK_CHAIN.window;
+  w.emit({ t: 'blink', f: f.id, fromX: fx, fromY: fy - 12, toX: dest.x, toY: dest.y - 12, chain: f.blinkChain });
   f.x = f.px = dest.x;
   f.y = f.py = dest.y;
   f.vx = f.vy = 0;
+
   f.grounded = false;
   f.coyote = 0;
   f.jumping = false;
@@ -2595,7 +3350,13 @@ export function cancelMove(w: World, f: Fighter): void {
 
 function endSpecial(w: World, f: Fighter): void {
   if(f.jetMode==='kick')w.releaseGrab(f);
+  if(f.specialKind==='formCombo'&&f.slingChain>0&&f.jetMode!=='kick')f.slingGrace=SLING.grace; // (a chain may go on from the air)
+  if(f.specialKind==='formCombo'&&(f.hero==='naruto'||f.hero==='luffy')&&f.jetMode!=='kick'){f.vx*=.3;f.vy*=.3;} // (the throw is over: no more sliding on at full speed, off the map)
   f.jetMode='';
+  f.airLock = false;
+  f.airCarry = false;
+  f.airT = 0;
+
   f.specialKind = '';
   f.lockOn = -1;
   f.stretchLen = 0;
@@ -2630,9 +3391,17 @@ function stRasengan(w: World, f: Fighter, inp: Intent, dt: number): void {
     integrate(w, f, dt);
     return;
   }
+  if (f.hero === 'jiren') {
+    // Jiren's Eye Force uses this slot's numbers but never dashes (sim/jirenMoves.ts)
+    const done = eyeForceStep(w, f, d, dt);
+    integrate(w, f, dt);
+    if (done) endSpecial(w, f);
+    return;
+  }
   const t = f.stateTime;
   if (t < d.windup && f.recoverAt === 0) {
     aimDash(f, inp);
+
     f.vx = approach(f.vx, 0, GROUND_DECEL * dt);
     if (!f.grounded) f.vy = Math.min(f.vy, 30);
     integrate(w, f, dt);
@@ -2640,12 +3409,15 @@ function stRasengan(w: World, f: Fighter, inp: Intent, dt: number): void {
   }
   if (f.recoverAt === 0) {
     // dashing: ends at `time` unless the button is still held (never later than `maxTime`)
-    if (t < d.windup + (inp.ability ? d.maxTime : d.time)) {
+    // (an air launch's follow-up Chidori is held to full length)
+    if (t < d.windup + (inp.ability || (f.hero === 'ichigo' && inp.kick) || f.airLock ? d.maxTime : d.time)) {
+
       if (t - dt < d.windup) {
         // the direction held as the dash starts wins; it stays locked for the whole dash
         aimDash(f, inp);
         w.emit({ t: 'rasengan', f: f.id, phase: 'dash' });
       }
+      if (f.airCarry && f.lockOn >= 0) aimDashAt(f, w.fighters[f.lockOn], d.speed); // (homing)
       const dir = dashDir(f);
       f.vx = dir.x * d.speed;
       f.vy = dir.y * d.speed;
@@ -2657,7 +3429,40 @@ function stRasengan(w: World, f: Fighter, inp: Intent, dt: number): void {
         f.y = 2 + f.h;
         solid = true;
       }
-      const hit = rasenganHit(w, f, d, from);
+      const target = f.airLock && f.lockOn >= 0 ? w.fighters[f.lockOn] : null;
+      if (f.airCarry) {
+        // only a carrier: no damage, nobody is hit. Arrived beside the enemy: the air combo starts (stAirLaunch, charge 2)
+        if (!target || !target.alive || target.gone) {
+          endSpecial(w, f);
+          return;
+        }
+        const an = AIR_LAUNCH.sasuke;
+        if (Math.hypot(target.x - f.x, target.y - target.h / 2 - (f.y - f.h / 2)) <= an.reach) {
+          if (tryAirParry(w, target, f)) return;
+          f.airCarry = false;
+          f.airLock = false;
+          f.specialKind = 'airLaunch';
+          f.charge = 2;
+          f.abilT = 0;
+          f.airHits = 0;
+          f.recoverAt = 0;
+          f.vx = f.vy = 0;
+          target.airT = an.hang;
+          target.vx = target.vy = 0;
+          target.flinchTime = Math.max(target.flinchTime - target.stateTime, an.hang + 0.3) + target.stateTime;
+          w.emit({ t: 'heroFx', fx: 'ki', heavy: true, x: target.x, y: target.y - target.h / 2 });
+        } else if (solid || t >= d.windup + d.maxTime) endSpecial(w, f);
+        return;
+      }
+      const hit = rasenganHit(w, f, d, from, target ? (o) => o === target && tryAirParry(w, o, f) : undefined);
+      if (f.state !== 'special') return; // (parried: the tables turned)
+      if (hit && target && f.swingHit.includes(target.id) && target.alive) {
+        // the follow-up Chidori throws the enemy up again: the end of this air launch
+        target.airT = 0;
+        target.vy = Math.min(target.vy, AIR_LAUNCH.sasuke.relaunchVy);
+        target.grounded = false;
+      }
+
       if (hit || solid) {
         // straight into the recovery (a hit bounces back a little)
         f.recoverAt = t;

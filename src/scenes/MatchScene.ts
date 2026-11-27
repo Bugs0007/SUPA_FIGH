@@ -9,6 +9,7 @@ import { audio } from '../audio/AudioManager';
 import { music } from '../audio/music';
 import { isTouchDevice } from '../game/display';
 import { settings } from '../game/settings';
+import { load } from '../game/storage';
 import { profiles } from '../game/profiles';
 import { MAP_LIST } from '../sim/map/maps';
 import { keyboardBinds } from '../input/bindings';
@@ -33,6 +34,7 @@ import { TrailerRig, trailerEnabled } from '../trailer/rig';
 import { freeShot, shotById, type ShotSpec } from '../trailer/shots';
 // type-only: the dev clip recorder is loaded by a dynamic import in main.ts and never bundled in production
 import type { DevHooks } from '../dev/clipRecorder';
+import { track } from '../online/telemetry';
 
 export interface PlayerSetup {
   spawn: FighterSpawn;
@@ -122,6 +124,9 @@ export function defaultSetup(params: URLSearchParams): MatchSceneData {
       weaponSpawnRate: 1,
       heroPowers: params.get('powers') !== '0',
       fallDeath: params.has('falldeath') ? params.get('falldeath') !== '0' : settings.fallDeath,
+      // ?ghosts=0|1; default: the lobby's GHOSTS rule (on unless it was switched off there)
+      ghosts: params.has('ghosts') ? params.get('ghosts') !== '0' : load<{ ghosts?: boolean } | null>('lobby', null)?.ghosts !== false,
+      impactSlowmo: params.has('impact') ? params.get('impact') !== '0' : settings.impactSlowmo,
       seed,
     },
   };
@@ -138,6 +143,9 @@ function trailerSetup(shot: ShotSpec): MatchSceneData {
     humans: '0',
     powers: shot.powers ? '1' : '0',
     falldeath: '1', // scripted shots never depend on the player's settings
+    ghosts: '1',
+    impact: '0', // the shots script their own slow-mo
+
   });
   const setup = defaultSetup(p);
   for (const pl of setup.players) pl.label = '';
@@ -183,6 +191,8 @@ export class MatchScene extends Phaser.Scene {
     age: number;
   } | null = null;
   setupData!: MatchSceneData;
+  /** anonymous stats: when this match started (performance.now ms); 0 = not tracked or match_end already sent */
+  private statsT0 = 0;
   /** dev-only hooks (src/dev/clipRecorder.ts via the registry); null in production builds */
   private dev: DevHooks | null = null;
   /** match events held back while a replay plays (banners after the replay) */
@@ -201,7 +211,7 @@ export class MatchScene extends Phaser.Scene {
     // ?trailer=1&shot=<id> = a scripted recorded shot; ?trailer=1 alone = free-running clean bot match
     this.dev = (this.registry.get('dev') as DevHooks | undefined) ?? null;
     // ?trailer=1&clip=<name> (dev only): replay a recorded clip as a trailer shot
-    const clip = trailerEnabled(params) && params.has('clip') ? (this.dev?.clipSetup?.(params) ?? null) : null;
+    const clip = trailerEnabled(params) && (params.has('clip') || params.has('thumb')) ? (this.dev?.clipSetup?.(params) ?? null) : null;
     const shot = clip ? clip.shot : trailerEnabled(params) ? (params.has('shot') ? shotById(params.get('shot')) : freeShot(params)) : null;
     const setup = data?.config ? data : clip ? clip.setup : shot ? trailerSetup(shot) : defaultSetup(params);
     this.setupData = setup;
@@ -215,6 +225,7 @@ export class MatchScene extends Phaser.Scene {
     this.hitstop = 0;
     this.frameStep = false;
     this.elapsed = 0;
+    this.statsT0 = 0;
     this.renderedWorld = null;
     audio.timePitch = 1;
     this.speed = setup.simulationSpeed ?? (Number(params.get('speed') ?? 1) || 1);
@@ -222,6 +233,8 @@ export class MatchScene extends Phaser.Scene {
     this.looks = setup.players.map((p) => ({ look: p.look, color: p.color, label: p.label }));
     this.net = setup.net ?? null;
     this.netNotice = '';
+    // ?countdown=0 turns the round-start countdown off (dev); the lobby / config default is on
+    if (!this.net && new URLSearchParams(location.search).get('countdown') === '0') setup.config.countdown = false;
     this.match = this.net ? this.net.match : new Match(setup.config);
     this.dev?.matchCreated?.(this);
     if (data?.record !== undefined && !this.net) this.dev?.setArmed?.(data.record);
@@ -283,6 +296,31 @@ export class MatchScene extends Phaser.Scene {
     this.scene.launch('hud');
     audio.play('roundStart');
     music.play('match');
+    this.trackMatchStart(setup);
+  }
+
+  /** Anonymous stats (src/online/telemetry.ts): heroes of the human players, bots, map, mode, LAN play. */
+  private trackMatchStart(setup: MatchSceneData): void {
+    this.statsT0 = performance.now() || 1;
+    track('match_start', {
+      heroes: setup.players.filter((p) => !p.spawn.isBot).map((p) => p.spawn.hero || 'none'),
+      bots: setup.players.filter((p) => p.spawn.isBot).length,
+      map: this.match.world.def.id,
+      mode: setup.config.mode,
+      net: !!this.net,
+    });
+  }
+
+  private trackMatchEnd(winners: readonly number[]): void {
+    if (!this.statsT0) return;
+    const secs = Math.round((performance.now() - this.statsT0) / 1000);
+    this.statsT0 = 0;
+    const first = this.players[winners[0]];
+    track('match_end', {
+      winner_hero: first ? first.spawn.hero || 'none' : null,
+      secs,
+      humans_won: winners.length ? winners.some((i) => this.players[i] && !this.players[i].spawn.isBot) : null,
+    });
   }
 
   private onRescale(k: number): void {
@@ -295,7 +333,7 @@ export class MatchScene extends Phaser.Scene {
     this.wr = new WorldRenderer(this, this.match.world, this.looks);
     this.orbMarkers?.destroy();
     this.orbMarkers = this.trailer ? null : new PowerOrbMarkers(this);
-    if (this.trailer) this.wr.setBarsVisible(false);
+    if (this.trailer) this.wr.setBarsVisible(this.trailer.hpBars);
     this.juice = new Juice(this.wr, this.camDir);
     this.acc = 0;
   }
@@ -392,6 +430,7 @@ export class MatchScene extends Phaser.Scene {
 
   private onMatchEvents(events: readonly MatchEvent[]): void {
     for (const e of events) {
+      if (e.t === 'matchEnd') this.trackMatchEnd(e.winners);
       if ((e.t === 'roundEnd' || e.t === 'matchEnd') && this.startReplay()) {
         this.heldEvents.push(e);
         continue;
@@ -404,12 +443,22 @@ export class MatchScene extends Phaser.Scene {
       if (e.t === 'roundStart') {
         audio.play('roundStart');
         music.play('match');
-      } else if ((e.t === 'suddenDeath' && e.level === 1) || e.t === 'overtime' || (e.t === 'wave' && e.boss)) music.play('intense');
+      } else if (e.t === 'countdown') {
+        if (e.n === 0) audio.play('fightGo');
+        else if (e.n < 3) audio.play('countTick');
+      } else if
+ ((e.t === 'suddenDeath' && e.level === 1) || e.t === 'overtime' || (e.t === 'wave' && e.boss)) music.play('intense');
       else if (e.t === 'roundEnd' || e.t === 'matchEnd') audio.play('roundEnd');
       else if (e.t === 'finalKill') {
         audio.play('slowmo');
         this.camDir.addTrauma(0.3);
+      } else if (e.t === 'impactSlow') {
+        // render only: a short push-in on the spot, a rumble and the slow-mo sound (the vignette is in the HUD)
+        audio.play('slowmo', { pitch: e.kill ? 1 : 1.5, volume: e.kill ? 0.6 : 0.4 });
+        this.camDir.addTrauma(e.kill ? 0.25 : 0.15);
+        this.camDir.pushIn(e.x, e.y, e.kill ? 0.22 : 0.14, e.kill ? 0.8 : 0.5);
       }
+
     }
   }
 

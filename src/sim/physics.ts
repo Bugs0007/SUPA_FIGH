@@ -20,6 +20,8 @@ export interface MoveOpts {
    * (e.g. a thrown body smashing glass — the callback should break the tile).
    */
   onSolid?: (tx: number, ty: number, axis: 'x' | 'y', speed: number) => boolean;
+  /** Called when a falling body is about to land on a one-way platform (speed = its downward speed). Return true to fall through it. */
+  onOneWay?: (tx: number, ty: number, speed: number) => boolean;
 }
 
 export interface MoveResult {
@@ -103,6 +105,7 @@ export function moveBody(map: TileMap, b: Body, dt: number, opts: MoveOpts, res:
               break;
             }
             if (!opts.ignoreOneWay && map.isOneWay(tx, ty) && b.y <= ty * TILE + 0.01) {
+              if (opts.onOneWay && opts.onOneWay(tx, ty, b.vy)) continue;
               hit = true;
               break;
             }

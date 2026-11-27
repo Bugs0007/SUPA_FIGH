@@ -140,7 +140,7 @@ describe('fall death OFF: thrown back in', () => {
   });
 
   it('the fall is credited to the last attacker as damage, never as a kill', () => {
-    const cfg: MatchConfig = { mapId: 'test', mode: 'brawl', fighters: [spec('A'), spec('B'), spec('C')], roundsToWin: 3, friendlyFire: false, weaponSpawnRate: 0, seed: 2, fallDeath: false };
+    const cfg: MatchConfig = { mapId: 'test', mode: 'brawl', fighters: [spec('A'), spec('B'), spec('C')], roundsToWin: 3, friendlyFire: false, weaponSpawnRate: 0, seed: 2, fallDeath: false, countdown: false };
     const m = new Match(cfg);
     const w = m.world;
     m.step([]);

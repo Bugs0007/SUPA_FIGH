@@ -1,5 +1,6 @@
 import type { HeroDefinition } from './heroes';
 import type { MeleeHit } from './weapons';
+import { ULT_WINDUP } from '../constants';
 
 function swordCombo(power: number, reach: number, windup: number): MeleeHit[] {
   const cut: MeleeHit = {
@@ -22,24 +23,29 @@ export const BLEACH_HEROES: Record<string, HeroDefinition> = {
     stats: { speed: 1.02, hp: 106 },
     comboName: 'ZANGETSU COMBO', combo: swordCombo(5.2, 13, 0.06),
     base: {
-      kind: 'rasengan', weapon: 'ichigo:base', name: 'ZANGETSU RUSH',
-      desc: 'LUNGE WITH ZANGETSU. HOLD TO CARRY THE CUT FORWARD. UP OR DOWN TO AIM.',
-      cooldown: 2.5,
+      kind: 'blink', weapon: 'ichigo:base', name: 'SHUNPO',
+      desc: 'FLASH STEP IN THE AIMED DIRECTION, UP TO THREE STEPS IN A ROW. SLIP NEXT TO A RIVAL AND CUT AS YOU ARRIVE.',
+      cooldown: 0.24, charges: { max: 3, recharge: 3.4 },
+      blink: { range: 112, minRange: 22, assist: 38, recover: 0.08, iframes: 0.22,
+        damage: 8, knockX: 220, knockY: -120, stun: 0.28, radius: 13 },
+      // ZANGETSU RUSH (PUNCH + KICK together, hold KICK to carry it further; `rushCd` in the fighter): the old base lunge
       dash: { windup: 0.16, time: 0.23, maxTime: 0.56, speed: 455, recover: 0.18,
         damage: 15, knockX: 300, knockY: -130, stun: 0.36, radius: 7 },
     },
+
     second: {
       kind: 'fireball', name: 'GETSUGA TENSHO',
-      desc: 'SEND AN AIMED CRESCENT OF SPIRIT ENERGY. THE CRESCENT GROWS WITH EACH FORM.',
+      desc: 'SEND AN AIMED CRESCENT OF SPIRIT ENERGY. THE CRESCENT GROWS WITH EACH FORM AND TURNS BLACK IN THE HIGH FORMS.',
       cooldown: 2.8,
-      fireball: { windup: 0.23, recover: 0.2, speed: 510, range: 325, size: 7, sizePerLevel: 1.1,
-        damage: 18, damagePerLevel: 2, radius: 0, radiusPerLevel: 0, ignite: 0, fire: 0, firePerLevel: 0 },
+      fireball: { windup: 0.23, recover: 0.2, speed: 540, range: 380, size: 8, sizePerLevel: 1.5,
+        damage: 22, damagePerLevel: 3.5, radius: 0, radiusPerLevel: 0, ignite: 0, fire: 0, firePerLevel: 0 },
     },
+
     super: {
       kind: 'bomb', names: ['BLACK GETSUGA', 'HOLLOW GETSUGA', 'HOLLOW CERO', 'GETSUGA JUJISHO'],
       desc: 'RELEASE AN AIMED SPIRIT BLAST. IN THE FINAL FORM, TWO BLADES CUT A GOLDEN CROSS.',
       cooldown: 8.8,
-      bomb: { windup: 1.4, speed: 520, speedByLevel: [520, 490, 460, 590], range: 490, size: 9, sizePerLevel: 2.3,
+      bomb: { windup: ULT_WINDUP, speed: 520, speedByLevel: [520, 490, 460, 590], range: 490, size: 9, sizePerLevel: 2.3,
         damage: 28, damagePerLevel: 8, radius: 44, radiusPerLevel: 8, kind: 'ki' },
     },
     forms: [
@@ -105,7 +111,7 @@ export const BLEACH_HEROES: Record<string, HeroDefinition> = {
       kind: 'bomb', names: ['PETAL WAVE', 'SENBONZAKURA KAGEYOSHI', 'SENKEI', 'SHUKEI HAKUTEIKEN'],
       desc: 'SEND PETAL BLADES THAT BURST ON IMPACT. SENKEI FIRES FOCUSED BLADES. HAKUTEIKEN FIRES A SWIFT WHITE EDGE.',
       cooldown: 8.6,
-      bomb: { windup: 1.6, speed: 390, speedByLevel: [390, 360, 455, 500], range: 410,
+      bomb: { windup: ULT_WINDUP, speed: 390, speedByLevel: [390, 360, 455, 500], range: 410,
         rangeByLevel: [410, 445, 360, 410], size: 10, sizePerLevel: 2.3,
         damage: 29, damagePerLevel: 8, radius: 49, radiusPerLevel: 9, kind: 'ki' },
     },

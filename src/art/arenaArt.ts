@@ -3,6 +3,8 @@ import { PixelCanvas, hash2 } from './canvas';
 import { shade } from './palette';
 import { parseMap, type MapDef } from '../sim/map/mapData';
 import { bakeValleyScenery } from './valleyArt';
+import { bakeCelestialScenery } from './celestialArt';
+import { bakeVoidScenery } from './voidArt';
 export const ARENA_COLORS: Record<string, [
   string,
   string,
@@ -14,6 +16,8 @@ export const ARENA_COLORS: Record<string, [
   mine: ['#a286df', '#70c8cc', '#302738'], leaf: ['#94bd68', '#d3b079', '#2d463b'], ship: ['#d8ad6c', '#a1d5d8', '#3d3c4b'], alien: ['#9c8ae0', '#73dbc9', '#3d2b59'],
   valley: ['#a9c48a', '#e7b98a', '#2a3a36'], citadel: ['#e9d2a0', '#9dbbd1', '#40566b'], neon: ['#61d7ee', '#ec7cb9', '#282a52'],
   dojo: ['#e8b070', '#d0604a', '#3a2418'], museum: ['#e8d8b0', '#9ab8d0', '#3a3640'],
+  celestial: ['#f2c35a', '#e8805e', '#2a1d5c'],
+  void: ['#b8b4e8', '#8a84c0', '#1a1630'],
 };
 
 /** Bounding box (px) of the open "window" cells of an indoor map: interior cells with no back wall. */
@@ -102,6 +106,11 @@ function museumScenery(pc: PixelCanvas, map: ReturnType<typeof parseMap>, w: num
 export function bakeArenaScenery(scene: Phaser.Scene, def: MapDef): string {
   if (def.theme === 'valley')
     return bakeValleyScenery(scene, def); // the statues are the terrain: painted cell by cell (valleyArt.ts)
+  if (def.theme === 'celestial')
+    return bakeCelestialScenery(scene, def); // the marble palace is painted over its cells (celestialArt.ts)
+  if (def.theme === 'void')
+    return bakeVoidScenery(scene, def); // rock under the floating chunks and rubble (voidArt.ts)
+
   const key = 'arena-scenery-' + def.id;
   if (scene.textures.exists(key))
     return key;

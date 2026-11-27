@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { TILE } from '../../src/sim/constants';
 import { cloneSpec, HEROES, maxClones } from '../../src/sim/data/heroes';
 import type { Fighter, FighterSpawn } from '../../src/sim/fighter';
-import { grabProbe, summonClones, transform } from '../../src/sim/hero';
+import { grabProbe, summonClones, transform as bankForm, revealForm } from '../../src/sim/hero';
 import type { Intent } from '../../src/sim/intent';
 import type { MapDef } from '../../src/sim/map/mapData';
 import { Match } from '../../src/sim/match';
@@ -150,8 +150,8 @@ describe('Naruto: shadow clones are real fighters', () => {
     summonClones(w, n);
     const frac = HEROES.naruto.second.clones!.hpFrac;
     for (const c of clones(w)) {
-      expect(c.hp).toBeCloseTo(n.maxHp * frac, 5);
-      expect(c.maxHp).toBeCloseTo(n.maxHp * frac, 5);
+      expect(c.hp).toBe(Math.round(n.maxHp * frac)); // (the sim rounds a clone's health)
+      expect(c.maxHp).toBe(Math.round(n.maxHp * frac));
       expect(c.hp).toBeLessThan(n.maxHp / 2);
     }
     // final form, with reduced health
@@ -613,6 +613,10 @@ import { DT } from '../../src/sim/constants';
 import { ReplayPlayer } from '../../src/sim/replay';
 import { runBotSim } from '../../src/ai/botsim';
 
+/** an orb, and the form shown at once (in a match orbs only bank a form until the ultimate fires; these tests are about the form,
+    so the first form also comes with a charged ultimate, as orbs used to give) */
+const transform = (...a: Parameters<typeof bankForm>): number => { const first = a[1].power !== 'hero'; const l = bankForm(...a); revealForm(...a); if (first) a[1].specialCd = 0; return l; };
+
 describe('clones, replays and bots', () => {
   it('an instant replay with Naruto clones reproduces the round exactly', () => {
     const fighters: FighterSpawn[] = ['naruto', 'luffy', 'goku', 'naruto', '', ''].map((hero, i) => ({ name: 'B' + i, team: 0, isBot: true, upJumps: false, hero: hero || undefined }));
@@ -624,7 +628,7 @@ describe('clones, replays and bots', () => {
     for (let t = 0; t < 150 / DT && m.round === 1; t++) {
       const ints = list.map((b) => b.poll());
       // (make sure clones are in play even if the bots would not have called them yet: press ability 2 for the Narutos)
-      if (t === 90) original.fighters.forEach((f, i) => f.hero === 'naruto' && f.master < 0 && f.alive && (ints[i] = intent({ ...ints[i], kick: true })));
+      if (t >= 90 && t % 20 === 0 && summoned === 0) original.fighters.forEach((f, i) => f.hero === 'naruto' && f.master < 0 && f.alive && (ints[i] = intent({ ...ints[i], kick: true })));
       m.step(ints);
       summoned = Math.max(summoned, original.fighters.filter((c) => c.master >= 0 && c.alive).length);
       m.world.events.length = 0;
@@ -640,7 +644,7 @@ describe('clones, replays and bots', () => {
   });
 
   it.each(['leaf', 'ship', 'factory'])('bot matches with all three heroes (and clones) finish without anyone stuck on %s', (map) => {
-    const r = runBotSim({ matches: 1, bots: 8, map, difficulty: 'hard', seed: 9, heroes: ['naruto', 'luffy', 'goku', 'naruto'], heroPowers: true });
+    const r = runBotSim({ matches: 1, bots: 8, map, difficulty: 'hard', seed: 9, heroes: ['naruto', 'luffy', 'goku', 'naruto'], heroPowers: true, roundCap: 240 });
     expect(r.timeouts).toBe(0);
     expect(r.totalKills).toBeGreaterThan(4);
     expect(r.maxIdle, r.idleAt).toBeLessThan(10);

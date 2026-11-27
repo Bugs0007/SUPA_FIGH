@@ -2,7 +2,7 @@ import { describe,expect,it } from 'vitest';
 import { applyHit } from '../../src/sim/combat';
 import { HEROES, FINAL_KURAMA_LAUNCH } from '../../src/sim/data/heroes';
 import { ignite } from '../../src/sim/fire';
-import { amaterasuTarget,fireBomb,superGuard,transform } from '../../src/sim/hero';
+import { amaterasuTarget, fireBomb, superGuard, transform as bankForm, revealForm } from '../../src/sim/hero';
 import { World } from '../../src/sim/world';
 import { FLAT, shortUltimateWindups,intent,run } from './helpers';
 
@@ -11,6 +11,10 @@ import { moveLook } from '../../src/art/heroMoves';
 import { renderSfx } from '../../src/audio/sfxr';
 import { SOUNDS } from '../../src/audio/sounds';
 import { applyWorld,encodeWorld } from '../../src/net/renderState';
+
+/** an orb, and the form shown at once (in a match orbs only bank a form until the ultimate fires; these tests are about the form,
+    so the first form also comes with a charged ultimate, as orbs used to give) */
+const transform = (...a: Parameters<typeof bankForm>): number => { const first = a[1].power !== 'hero'; const l = bankForm(...a); revealForm(...a); if (first) a[1].specialCd = 0; return l; };
 
 function arena(hero='sasuke',level=0){
   const w=new World(FLAT,[{hero,name:'A',team:0,isBot:false,upJumps:false},
@@ -33,8 +37,9 @@ for(const hero of ['naruto','luffy','goku','sasuke'])describe(`${hero} ultimate 
     ignite(w,f,5,1);
     expect(f.burn).toBe(0);
     expect({hp:f.hp,form:f.formHp,vx:f.vx,vy:f.vy,state:f.state}).toEqual(before);
-    run(w,100);
+    run(w,160);
     expect(superGuard(f)).toBe(false);
+    f.uiCd=99; // (Goku's form 4 is Ultra Instinct: no random dodge in this check)
     expect(applyHit(w,f,{damage:4,kbX:0,kbY:0,attacker:1,weapon:'pistol',kind:'bullet'})).toBe(true);
   });
 
@@ -51,7 +56,7 @@ for(const hero of ['naruto','luffy','goku','sasuke'])describe(`${hero} ultimate 
     w.step([intent({ability:true,kick:true})]);
     f.y=f.py=w.killY+5;f.grounded=false;
     w.step([intent()]);expect(f.alive).toBe(true);
-    run(w,100);expect(f.alive).toBe(false);
+    run(w,160);expect(f.alive).toBe(false);
   });
 });
 

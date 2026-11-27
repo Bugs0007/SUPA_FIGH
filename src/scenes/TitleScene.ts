@@ -23,6 +23,8 @@ import { hint, HintBar } from './kit';
 import { PLAYER_COLORS, Puppet } from './ui';
 import { textWidth } from '../art/font';
 import { bakeMapPreview } from '../art/mapPreview';
+import { openFeedback } from '../feedback/feedbackOverlay';
+import { trackScreen } from '../online/telemetry';
 const DIFF_ORDER = ['easy', 'normal', 'hard', 'expert'] as const;
 const BUTTONS = [
   { label: 'QUICK MATCH', action: 'quick' },
@@ -33,6 +35,7 @@ const BUTTONS = [
   { label: 'JOIN GAME', action: 'join' },
   { label: 'CONTROLS', action: 'controls' },
   { label: 'SETTINGS', action: 'settings' },
+  { label: 'FEEDBACK', action: 'feedback' },
 ] as const;
 type ButtonAction = (typeof BUTTONS)[number]['action'];
 /** Focus order (Up/Down). Left/Right changes the value; on the button row it picks a button. */
@@ -135,6 +138,7 @@ export class TitleScene extends Phaser.Scene {
     this.barMode = '';
     this.ctl = [];
     this.theme = '';
+    trackScreen('title');
     const k = (this.registry.get('scale') as number) ?? 1;
     this.applyZoom(k);
     this.game.events.on('rescale', this.applyZoom, this);
@@ -318,6 +322,8 @@ export class TitleScene extends Phaser.Scene {
       this.scene.start('fighters', { hero: 'naruto' });
     else if (action === 'host' || action === 'join' || action === 'online')
       this.scene.start('netlobby', { role: action });
+    else if (action === 'feedback')
+      openFeedback(() => trackScreen('title'));
     else
       this.scene.start(action, { from: 'title' });
   }

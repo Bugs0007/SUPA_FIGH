@@ -1,12 +1,16 @@
 import {expect,it} from 'vitest';
 import {World} from '../../src/sim/world';
-import {transform} from '../../src/sim/hero';
+import { transform as bankForm, revealForm } from '../../src/sim/hero';
 import {applyHit} from '../../src/sim/combat';
 import {JET_BAZOOKA} from '../../src/sim/data/heroes';
 import {TK} from '../../src/sim/map/tiles';
 import {BotController} from '../../src/ai/bot';
 import {encodeWorld,applyWorld} from '../../src/net/renderState';
 import {FLAT,intent,run,spec} from './helpers';
+
+/** an orb, and the form shown at once (in a match orbs only bank a form until the ultimate fires; these tests are about the form,
+    so the first form also comes with a charged ultimate, as orbs used to give) */
+const transform = (...a: Parameters<typeof bankForm>): number => { const first = a[1].power !== 'hero'; const l = bankForm(...a); revealForm(...a); if (first) a[1].specialCd = 0; return l; };
 
 function arena(enemyX=260){
   const w=new World(FLAT,[{...spec('L'),hero:'luffy'},spec('E')],{friendlyFire:false,weaponSpawnRate:0,gravityScale:1},99);run(w,5);
@@ -44,7 +48,7 @@ it('chooses and collects a nearer power orb instead of the far enemy',()=>{
   w.step([intent({attack:true,ability:true})]);
   expect(f.lockOn).toBe(-1);expect(f.jetMode).toBe('sling');
   for(let t=0;t<70&&orb.active;t++)w.step([]);
-  expect(orb.active).toBe(false);expect(f.powerLevel).toBe(2);
+  expect(orb.active).toBe(false);expect(f.formBank).toBe(2);
 });
 it('can grip a nearby ladder instead of the ground',()=>{
   const w=arena(),f=w.fighters[0];w.map.set(5,8,TK.LADDER);

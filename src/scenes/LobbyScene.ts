@@ -23,6 +23,7 @@ import {
   loadLobby,
   MAX_SLOTS,
   MODE_ORDER,
+  placedSpawns,
   saveLobby,
   slotStartForm,
   syncSlotToProfile,
@@ -41,6 +42,7 @@ import { bindZoom, fighterPreview } from './ui';
 import { bakeMapPreview } from '../art/mapPreview';
 import { shareUrl } from './shareLink';
 import { openFighterPicker } from './FightersScene';
+import { trackScreen } from '../online/telemetry';
 
 const SLOT_COLS = ['kind', 'team', 'skill', 'look', 'form', 'pokemon'] as const;
 const SLOT_COL_X = [36, 118, 162, 214, 268, 306];
@@ -58,11 +60,12 @@ function fitName(name: string, col: number): string {
   while (t.length > 1 && !fits(t)) t = t.slice(0, -1);
   return t.trimEnd();
 }
-const SETTINGS = ['map', 'mode', 'length', 'sudden', 'ff', 'weapons', 'chaos', 'powers', 'fall', 'start', 'controls', 'simulate', 'share'] as const;
+const SETTINGS = ['map', 'spots', 'mode', 'length', 'sudden', 'ff', 'weapons', 'chaos', 'powers', 'fall', 'ghosts', 'start', 'controls', 'simulate', 'share'] as const;
 type Setting = (typeof SETTINGS)[number] | 'record';
-/** rules panel row pitch (px): 13 rows still clear the map preview below (the dev-only 14th row tightens it to 14) */
-const SET_H = 15;
-const SET_H_DEV = 14;
+/** rules panel row pitch (px): 15 rows still clear the map preview below (the dev-only 16th row tightens it to 12) */
+const SET_H = 13;
+const SET_H_DEV = 12;
+
 
 const padStyleOf = () => inputDevice.pad;
 const cycle = <T,>(list: readonly T[], cur: T, d: number): T => list[(list.indexOf(cur) + d + list.length) % list.length];
@@ -100,7 +103,8 @@ export class LobbyScene extends Phaser.Scene {
   }
 
   /** `shared`: a setup opened from a share link (replaces the saved lobby). */
-  create(data?: { shared?: LobbyCfg }): void {
+  create(data?: { shared?: LobbyCfg; focus?: Setting }): void {
+    trackScreen('lobby');
     bindZoom(this, VIEW_W, VIEW_H);
     this.cameras.main.setBackgroundColor(P.night);
     this.cfg = data?.shared ?? loadLobby();
@@ -115,6 +119,8 @@ export class LobbyScene extends Phaser.Scene {
     this.record = false;
     this.row = 0;
     this.teamPicker = null;
+    // back from a sub screen (START SPOTS): keep the cursor on its row
+    if (data?.focus && this.list.includes(data.focus)) this.row = MAX_SLOTS + this.list.indexOf(data.focus);
     this.col = 0;
     this.t = 0;
     // the scene instance is reused: forget the previous run's (destroyed) objects
@@ -225,6 +231,17 @@ export class LobbyScene extends Phaser.Scene {
           return;
         }
         if (set === 'start' || set === 'simulate') return this.start(set === 'simulate');
+        if (set === 'spots') {
+          if (this.cfg.mapId === 'random') {
+            audio.play('uiBack');
+            this.flash('PICK A MAP FIRST (RANDOM USES MAP SPAWNS)');
+            return;
+          }
+          saveLobby(this.cfg);
+          audio.play('uiOk');
+          this.scene.start('spawnPlacer');
+          return;
+        }
         if (set === 'controls') {
           saveLobby(this.cfg);
           this.scene.start('controls', { from: 'lobby' });
@@ -328,6 +345,12 @@ export class LobbyScene extends Phaser.Scene {
       case 'mode':
         c.mode = cycle(MODE_ORDER, c.mode, d);
         return true;
+      case 'spots':
+        // left / right: back to the map's own spawns (ENTER opens the placement screen)
+        if (!placedSpawns(c) || !c.spawns) return false;
+        delete c.spawns[c.mapId];
+        this.flash('START SPOTS RESET TO AUTO');
+        return true;
       case 'length':
         if (c.mode === 'coop') return false;
         if (c.mode === 'brawl') c.roundsToWin = (c.roundsToWin+d+11)%11;
@@ -359,6 +382,9 @@ export class LobbyScene extends Phaser.Scene {
         // one preference: the Settings menu's FALL DEATH (Quick Match) follows Match Setup and vice versa
         settings.fallDeath = c.fallDeath;
         saveSettings();
+        return true;
+      case 'ghosts':
+        c.ghosts = !c.ghosts;
         return true;
       default:
         return false;
@@ -447,6 +473,7 @@ export class LobbyScene extends Phaser.Scene {
     // settings
     const vals: Record<Setting, [string, string]> = {
       map: ['MAP', c.mapId === 'random' ? 'RANDOM' : MAP_LIST.find((m) => m.id === c.mapId)?.name ?? c.mapId],
+      spots: ['START SPOTS', c.mapId === 'random' ? 'AUTO' : placedSpawns(c) ? `${placedSpawns(c)} PLACED - EDIT...` : 'AUTO - PLACE...'],
       mode: ['MODE', MODE_NAMES[c.mode]],
       length:
         c.mode === 'brawl'
@@ -460,7 +487,9 @@ export class LobbyScene extends Phaser.Scene {
       chaos: ['CHAOS CARDS', c.chaos ? 'ON' : 'OFF'],
       powers: ['HERO POWER-UPS', c.heroPowers && c.mode !== 'gungame' ? 'ON' : 'OFF'],
       fall: ['FALL DEATH', c.fallDeath ? 'ON' : 'OFF (THROWN BACK)'],
+      ghosts: ['GHOSTS', c.mode === 'brawl' ? (c.ghosts ? 'ON' : 'OFF') : '-'],
       record: ['RECORD CLIPS', this.record ? 'ON' : 'OFF'],
+
       start: ['', '>> START MATCH <<'],
       controls: ['', 'CONTROLS...'],
       simulate: ['', 'SIMULATE MATCH...'],

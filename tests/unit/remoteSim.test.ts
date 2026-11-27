@@ -26,7 +26,7 @@ async function twoPlayerMatch(config: Record<string, unknown> = {}) {
   const code = a.client.room!.code;
   b.client.send({ t: 'join', room: code });
   for (const c of [a, b]) c.client.send({ t: 'claim', local: 0, claim: { name: c.client.name, hero: '', upJumps: true, look: {} } });
-  a.client.send({ t: 'config', config: { mapId: 'test', mode: 'brawl', bots: [], ...config } });
+  a.client.send({ t: 'config', config: { mapId: 'test', mode: 'brawl', bots: [], countdown: false, ...config } });
   b.client.send({ t: 'ready', ready: true });
   const starts: StartMsg[] = [];
   b.client.onMessage((m) => m.t === 'start' && starts.push(m));

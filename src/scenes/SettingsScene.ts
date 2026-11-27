@@ -8,13 +8,13 @@ import { touchUI } from '../input/touch';
 import { hint, HintBar, meter, panel, rowBar, toggle } from './kit';
 import { bindZoom } from './ui';
 import { loadLobby, saveLobby } from './lobby';
-
-/** row pitch (px) */
-const ROW_H = 22;
+import { setStatsEnabled, statsEnabled } from '../online/ids';
+import { dropQueued, trackScreen } from '../online/telemetry';
 
 type Row =
   | { label: string; key: keyof Settings; kind: 'pct'; min?: number }
   | { label: string; key: keyof Settings; kind: 'bool' }
+  | { label: string; kind: 'stats' }
   | { label: string; kind: 'back' };
 
 const ROWS: Row[] = [
@@ -28,10 +28,18 @@ const ROWS: Row[] = [
   { label: 'LAN PREDICTION', key: 'netPrediction', kind: 'bool' },
   { label: 'FULLSCREEN', key: 'fullscreen', kind: 'bool' },
   { label: 'FALL DEATH', key: 'fallDeath', kind: 'bool' },
+  { label: 'IMPACT SLOW-MO', key: 'impactSlowmo', kind: 'bool' },
+  // anonymous play stats (localStorage brawlkai.stats, docs/ONLINE-FEATURES.md)
+  { label: 'SHARE ANONYMOUS PLAY STATS', kind: 'stats' },
+
   // (only where there are on-screen buttons; never fully invisible)
   ...(isTouchDevice() ? [{ label: 'BUTTON OPACITY', key: 'touchOpacity', kind: 'pct', min: 0.2 } as Row] : []),
   { label: 'BACK', kind: 'back' },
 ];
+
+/** row pitch (px): tighter when the touch-only row is there, so the panel stays above the hint bar */
+const ROW_H = ROWS.length > 13 ? 18 : 19;
+const STATS_NOTE = 'STATS: NO ACCOUNT, NO IP ADDRESS. OFF = NO PLAY STATS ARE SENT.';
 
 /** Settings. As an overlay (paused match) it stops itself on BACK; otherwise it returns to `from`. */
 export class SettingsScene extends Phaser.Scene {
@@ -53,6 +61,7 @@ export class SettingsScene extends Phaser.Scene {
     this.overlay = !!data?.overlay;
     bindZoom(this, VIEW_W, VIEW_H);
     if (!this.overlay) this.cameras.main.setBackgroundColor(P.night);
+    trackScreen('settings');
     this.row = 0;
     this.gfx = this.add.graphics();
     if (this.overlay) this.gfx.fillStyle(0x000000, 0.85).fillRect(0, 0, VIEW_W, VIEW_H);
@@ -60,6 +69,7 @@ export class SettingsScene extends Phaser.Scene {
     this.t = 0;
     this.texts = ROWS.map((r, i) => this.add.bitmapText(VIEW_W / 2 - 150, 71 + i * ROW_H, 'pxo', '').setDepth(2).setVisible(r.kind !== 'back'));
     this.values = ROWS.map((_, i) => this.add.bitmapText(VIEW_W / 2 + 150, 71 + i * ROW_H, 'pxo', '').setOrigin(1, 0).setDepth(2));
+    this.add.bitmapText(VIEW_W / 2, 44 + ROWS.length * ROW_H + 40, 'sm', STATS_NOTE).setOrigin(0.5, 0).setTint(0x8d95b0).setDepth(2);
     this.bar = new HintBar(this);
     this.bar.set([hint.move('SELECT', 'ud'), hint.move('CHANGE', 'lr'), hint.back('BACK')]);
     this.render();
@@ -84,7 +94,11 @@ export class SettingsScene extends Phaser.Scene {
     }
     const r = ROWS[this.row];
     const lr = menu.left() ? -1 : menu.right() ? 1 : menu.confirm() ? 1 : 0;
-    if (lr && r.kind !== 'back') {
+    if (lr && r.kind === 'stats') {
+      setStatsEnabled(!statsEnabled());
+      if (!statsEnabled()) dropQueued();
+      audio.play('uiOk');
+    } else if (lr && r.kind !== 'back' && r.kind !== 'stats') {
       const s = settings as unknown as Record<string, number | boolean>;
       if (r.kind === 'pct') s[r.key] = Math.round(Math.max(r.min ?? 0, Math.min(1, (s[r.key] as number) + lr * 0.1)) * 10) / 10;
       else s[r.key] = !s[r.key];
@@ -124,7 +138,10 @@ export class SettingsScene extends Phaser.Scene {
         return;
       }
       label.setText(r.label).setTint(sel ? 0xffffff : 0xc3c9dc);
-      if (r.kind === 'pct') {
+      if (r.kind === 'stats') {
+        toggle(g, VIEW_W / 2 + 110, y, statsEnabled());
+        val.setText('');
+      } else if (r.kind === 'pct') {
         const v = settings[r.key] as number;
         meter(g, VIEW_W / 2 + 34, y + 1, 82, v, sel ? 0xf8c840 : 0x5a8ad0);
         val.setText(`${Math.round(v * 100)}%`).setTint(sel ? 0xffffff : 0xc3c9dc);

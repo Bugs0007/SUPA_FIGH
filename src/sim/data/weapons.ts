@@ -31,6 +31,8 @@ export interface ExplosionStats {
   blastOnly?: boolean;
   /** never touches its owner or the owner's shadow clones */
   spareOwner?: boolean;
+  /** also hurts fighters in the middle of an ultimate (the ult-vs-ult blast) */
+  breakSuperGuard?: boolean;
 }
 
 export interface GunStats {

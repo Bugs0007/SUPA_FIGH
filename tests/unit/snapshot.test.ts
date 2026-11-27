@@ -20,6 +20,7 @@ function config(mapId: string, mode: GameMode, extra: Partial<MatchConfig> = {})
     weaponSpawnRate: 1,
     seed: 11,
     heroPowers: true,
+    countdown: false,
     chaos: true,
     ...extra,
   };

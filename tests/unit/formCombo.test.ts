@@ -1,9 +1,13 @@
 import { describe,expect,it } from 'vitest';
 import { World } from '../../src/sim/world';
-import { transform,fireBomb,summonClones } from '../../src/sim/hero';
+import { transform as bankForm, fireBomb, summonClones, revealForm } from '../../src/sim/hero';
 import { HEROES,SASUKE_ARROW,CLONE_SLINGSHOT,KIRIN } from '../../src/sim/data/heroes';
 import { encodeWorld,applyWorld } from '../../src/net/renderState';
 import { FLAT,intent,run } from './helpers';
+
+/** an orb, and the form shown at once (in a match orbs only bank a form until the ultimate fires; these tests are about the form,
+    so the first form also comes with a charged ultimate, as orbs used to give) */
+const transform = (...a: Parameters<typeof bankForm>): number => { const first = a[1].power !== 'hero'; const l = bankForm(...a); revealForm(...a); if (first) a[1].specialCd = 0; return l; };
 
 function arena(hero:string,level=1){
   const w=new World(FLAT,[{hero,name:'A',team:0,isBot:false,upJumps:false},{name:'B',team:0,isBot:false,upJumps:false}],{friendlyFire:false,weaponSpawnRate:0,gravityScale:1},99);

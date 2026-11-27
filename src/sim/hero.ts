@@ -2,14 +2,17 @@
 // Goku's instant transmission, Luffy's grapple probe and Naruto's shadow-clone fighters.
 // Data in data/heroes.ts. The state machine lives in sim/fighter.ts.
 
+import type { Bullet } from './projectile';
 import { applyHit, hitWasBlocked, sameTeam, teamKey } from './combat';
 import { FIGHTER_H, SHOULDER_Y_STAND, TILE } from './constants';
 import {
   cloneSpec,
   baseWeaponId,
   DASH_CLASH,
+  ORB_CLASH,
   FORM_BYPASS,
-  FORM_HP,
+  formHpOf,
+  POWER_UP,
   GENERIC_BOOST,
   GENERIC_DURATION,
   heroDef,
@@ -30,7 +33,9 @@ import {
   type SecondAbility,
   type StretchStats,
   type SuperAbility,
+  UI_DODGE,
 } from './data/heroes';
+
 import { weaponDef, type ExplosionStats } from './data/weapons';
 import { areaFrac, COVER, explode, lineBlocked } from './explosion';
 import type { Fighter } from './fighter';
@@ -49,15 +54,52 @@ export function ability(f: Fighter): AbilityDefinition | null {
   return heroDef(f.hero)?.forms[f.powerLevel - 1] ?? null;
 }
 
-/** Fully transformed hero (super available, form looks). */
+/** Fully transformed hero (form looks and form moves). */
 export function transformed(f: Fighter): boolean {
   return f.power === 'hero' && f.powerLevel > 0;
 }
 
+/**
+ * The form level the next ultimate fires at: the shown form, or the banked one (a start form or eaten orbs wait in
+ * the bank, as form health only, until the ultimate fires and reveals them). 0 = no ultimate (base form, no bank).
+ */
+export function ultLevel(f: Fighter): number {
+  return f.power === 'hero' ? Math.max(f.powerLevel, f.formBank) : 0;
+}
+
+/** The ultimate is charged and there is a form to fire it at. */
+export function ultReady(f: Fighter): boolean {
+  return ultLevel(f) > 0 && f.specialCd <= 0;
+}
+
+/**
+ * The banked form shows now. `spirit` = the giant spirit (Kurama / Susanoo) may show with it: true when the ultimate
+ * fires (the transformation plays as the ultimate loads), false for the manual power-up (normal fighter size only).
+ */
+export function revealForm(w: World, f: Fighter, spirit = true): void {
+  if (f.power !== 'hero' || f.formBank <= f.powerLevel) return;
+  f.powerLevel = f.formBank;
+  f.powerFull = true;
+  w.emit({ t: 'transform', f: f.id, hero: f.hero, level: f.powerLevel, full: true, x: f.x, y: f.y, spirit });
+}
+
+
+/** Banked form levels wait above the shown form (the power-up would raise the fighter to the bank). */
+export function hasBankedLevels(f: Fighter): boolean {
+  return f.power === 'hero' && f.master < 0 && f.formBank > f.powerLevel;
+}
+
+/** The power-up charge is full and there is something to power up to (the BLOCK + PUNCH chord works). */
+export function powerUpReady(f: Fighter): boolean {
+  return f.alive && hasBankedLevels(f) && f.puCd <= 0;
+}
+
 /** Ultimate protection is derived from the move, so it cannot leak into a later action. */
 export function superGuard(f: Fighter): boolean {
+  if (f.alive && f.state === 'special' && f.specialKind === 'teamUlt') return true; // (the team combo gathering / charging)
+  if (f.alive && f.state === 'special' && f.specialKind === 'powerUp') return true; // the power-up windup cannot be cut
   return f.alive && transformed(f) && f.state === 'special' &&
-    ['bomb', 'superFist', 'superCharge', 'superBeam'].includes(f.specialKind);
+    ['bomb', 'ultCharge', 'superFist', 'superCharge', 'superBeam'].includes(f.specialKind);
 }
 
 export function usesAmaterasu(f: Fighter): boolean {
@@ -143,11 +185,16 @@ export function ultimateTarget(w: World, f: Fighter, range: number): Fighter | n
     if (dist > limit || Math.abs(Math.atan2(dy, dx)) > (avatar ? Math.PI / 2 : LOCK_CONE)) return Infinity;
     return clearView(w, sx, sy, o.x, o.y - o.h * .5) ? dist : Infinity;
   };
-  for (const o of w.fighters) {
-    const dist = lockDistance(o, bestDist);
-    if (!Number.isFinite(dist)) continue;
-    best = o;
-    bestDist = dist;
+  // (shadow clones are only a target when no real enemy is in range / view: a super is never wasted on a decoy)
+  for (const clones of [false, true]) {
+    for (const o of w.fighters) {
+      if ((o.master >= 0) !== clones) continue;
+      const dist = lockDistance(o, bestDist);
+      if (!Number.isFinite(dist)) continue;
+      best = o;
+      bestDist = dist;
+    }
+    if (best) break;
   }
   const primary = best && deployedPartner(w, best);
   if (primary && Number.isFinite(lockDistance(primary, lockRange))) return primary;
@@ -197,24 +244,26 @@ export function formName(f: Fighter): string {
 }
 
 /**
- * Power orb picked up (D58). Heroes go up one form level (capped) and the timer refills; anyone else
- * gets the generic boost. Returns the new level (0 for the boost).
+ * Power orb picked up (D58). Heroes bank one more form level (capped): its form health now, the form itself when
+ * the ultimate next fires. Anyone else gets the generic boost. Returns the new banked level (0 for the boost).
+
  */
 export function transform(w: World, f: Fighter): number {
   const hero = heroDef(f.hero);
   if (f.master >= 0) return 0; // shadow clones never eat power orbs
   if (hero) {
-    const prev = f.power === 'hero' ? f.powerLevel : 0;
+    const prev = ultLevel(f);
     f.power = 'hero';
-    f.powerLevel = Math.min(maxLevel(f.hero), prev + 1);
-    f.powerFull = true;
+    // the orb goes into the bank: form health now, the form itself shows when the ultimate fires (revealForm).
+    // The ultimate keeps charging on its own long timer: an orb does not fill it.
+    f.formBank = Math.min(maxLevel(f.hero), prev + 1);
     // no timer: a new orb adds a fresh layer of form health (the cap is one full layer per level)
     f.powerMax = 0;
     f.powerTime = 0;
-    f.formHp = Math.min(f.powerLevel * FORM_HP, (prev === 0 ? 0 : f.formHp) + FORM_HP);
-    if (prev === 0) f.specialCd = 0;
-    w.emit({ t: 'transform', f: f.id, hero: f.hero, level: f.powerLevel, full: true, x: f.x, y: f.y });
-    return f.powerLevel;
+    f.formHp = Math.min(f.formBank * formHpOf(f.hero), (prev === 0 ? 0 : f.formHp) + formHpOf(f.hero));
+    // every orb restarts the power-up charge (it is ready POWER_UP.charge s after the last orb)
+    if (f.formBank > f.powerLevel) f.puCd = POWER_UP.charge;
+    return f.formBank;
   }
   f.power = 'boost';
   f.powerLevel = 0;
@@ -230,10 +279,14 @@ export function endPower(w: World, f: Fighter): void {
   if (!f.power) return;
   f.power = '';
   f.powerLevel = 0;
+  f.formBank = 0;
+  f.puCd = 0;
   f.powerFull = false;
+
   f.powerTime = 0;
   f.powerMax = 0;
   f.formHp = 0;
+
   f.charge = -1;
   f.stretchLen = 0;
   if (f.flyHold) f.flying = false;
@@ -243,6 +296,7 @@ export function endPower(w: World, f: Fighter): void {
 
 export function updatePower(w: World, f: Fighter, dt: number): void {
   if (f.specialCd > 0) f.specialCd -= dt;
+  if (f.puCd > 0) f.puCd = Math.max(0, f.puCd - dt);
   // Naruto's clone cooldown only runs once every clone is dead or recalled
   if (f.secondCd > 0 && f.cloneCount === 0) f.secondCd -= dt;
   if (!f.power) return;
@@ -257,7 +311,7 @@ export function updatePower(w: World, f: Fighter, dt: number): void {
 
 /** Layers of form health currently shown (one per FORM_HP, the top one may be partial). */
 export function formLayers(f: Fighter): number {
-  return f.power === 'hero' ? Math.ceil(Math.max(0, f.formHp) / FORM_HP) : 0;
+  return f.power === 'hero' ? Math.ceil(Math.max(0, f.formHp) / formHpOf(f.hero)) : 0;
 }
 
 /**
@@ -278,6 +332,7 @@ export function absorbForm(w: World, v: Fighter, dmg: number, kind: string): num
 
 /** Share of its damage a shot keeps when this fighter's guard throws it back (Gear Fourth 25%, Gear Fifth 10%). */
 export function reflectDamage(f: Fighter): number {
+  if (f.hero === 'luffy' && !(f.power === 'hero' && f.powerLevel > 0)) return REFLECT.baseDamageMul;
   return heroDef(f.hero)?.forms[f.powerLevel - 1]?.reflectDamage ?? REFLECT.damageMul;
 }
 
@@ -288,13 +343,35 @@ export function flightStamina(f: Fighter): NonNullable<HeroForm['stamina']> | nu
 
 /** Is this fighter in a form whose guard throws projectiles back (Gear Fourth / Fifth), guarding or not? */
 export function canReflect(f: Fighter): boolean {
-  return f.power === 'hero' && f.master < 0 && !!heroDef(f.hero)?.forms[f.powerLevel - 1]?.reflects;
+  if (f.master >= 0) return false;
+  // Luffy's rubber: every form bounces shots (the base form only in the first moments of the guard: `reflectLive`)
+  if (f.hero === 'luffy' && !(f.power === 'hero' && f.powerLevel > 0)) return true;
+  return f.power === 'hero' && !!heroDef(f.hero)?.forms[f.powerLevel - 1]?.reflects;
 }
 
-/** Does this fighter's raised guard throw projectiles back (Gear Fifth)? */
-export function reflects(f: Fighter): boolean {
-  return f.state === 'block' && canReflect(f);
+/** Is this fighter's guard live for a throw-back right now (a base-form Luffy: only just after it went up)? */
+export function reflectLive(f: Fighter): boolean {
+  if (f.state !== 'block' || !canReflect(f)) return false;
+  return f.power === 'hero' && f.powerLevel > 0 ? true : f.stateTime <= REFLECT.baseWindow;
 }
+
+/** Does this fighter's raised guard throw projectiles back (Luffy: any form, base only in a short window)? */
+export function reflects(f: Fighter): boolean {
+  return reflectLive(f);
+}
+
+/** Can this fighter's guard throw back a super's blast (Spirit Bomb, Bijudama...)? Luffy in every form (REFLECT.superFromLevel = 0). */
+export function reflectsSupers(f: Fighter): boolean {
+  return canReflect(f) && (f.power !== 'hero' || f.powerLevel >= REFLECT.superFromLevel);
+}
+
+/** Is this fighter's raised guard able to bounce a shot of this tier right now? An ultimate (tier 2) bounces off ANY raised rubber guard (no short window). */
+export function reflectsShot(f: Fighter, tier: number): boolean {
+  if (tier === 2) return f.state === 'block' && reflectsSupers(f);
+  return reflectLive(f);
+}
+
+
 
 /** Is there more than `min` stamina left to keep flying on (always, for a free flight)? */
 export function flightFuel(f: Fighter, min = 0): boolean {
@@ -333,7 +410,42 @@ export function gatlingReach(f: Fighter): number {
 export function meleeMuls(f: Fighter): { dmg: number; knock: number } {
   const strength = f.strengthBoost > 0 ? (weaponDef('strength').powerup?.mult ?? 1) : 1;
   const ab = ability(f);
-  return { dmg: strength * (ab?.damageMul ?? 1), knock: (1 + (strength - 1) * 0.5) * (ab?.knockMul ?? 1) };
+  const counter = f.uiCounterT > 0 ? UI_DODGE.counterDamage : 1;
+  return { dmg: strength * counter * (ab?.damageMul ?? 1), knock: (1 + (strength - 1) * 0.5) * (ab?.knockMul ?? 1) };
+}
+
+/** Ultra Instinct form (Goku's top form): hits may be dodged by themselves. */
+export function hasUiDodge(f: Fighter): boolean {
+  return f.power === 'hero' && f.alive && f.master < 0 && !!heroDef(f.hero)?.forms[f.powerLevel - 1]?.autoDodge;
+}
+
+/**
+ * Ultra Instinct auto dodge: called for every hit that would land on `v`. Returns true when the hit is dodged (no damage).
+ * Only hits from another fighter count (melee, kick, shot, blast); a fighter who is reeling, down, grabbed or guarding is not
+ * dodging. One roll per `UI_DODGE.cooldown`; a dodge ignores everything for `UI_DODGE.window` s, so a whole combo or a
+ * multi-hit blast is dodged as one. The roll uses the world rng (deterministic).
+ */
+export function tryUiDodge(w: World, v: Fighter, attacker: Fighter, kind: string): boolean {
+  if (!hasUiDodge(v)) return false;
+  if (kind !== 'melee' && kind !== 'kick' && kind !== 'bullet' && kind !== 'explosion') return false;
+  if (v.state === 'flinch' || v.state === 'knockdown' || v.state === 'grabbed' || v.state === 'block' || v.state === 'dead') return false;
+  if (v.uiDodgeT > 0) return true;
+  if (v.uiCd > 0 || !w.rng.chance(UI_DODGE.chance)) return false;
+  v.uiCd = UI_DODGE.cooldown;
+  v.uiDodgeT = UI_DODGE.window;
+  v.uiCounterT = UI_DODGE.counterTime;
+  const fromX = v.x;
+  const away = v.x >= attacker.x ? 1 : -1;
+  for (const d of [UI_DODGE.step, UI_DODGE.step * 0.5, -UI_DODGE.step]) {
+    const nx = v.x + away * d;
+    if (!w.map.rectSolid(nx - v.w / 2, v.y - v.h, nx + v.w / 2, v.y)) { v.x = v.px = nx; break; }
+  }
+  v.facing = attacker.x >= v.x ? 1 : -1;
+  // the counter: a fresh blink charge and no blink cooldown
+  if (v.baseUsed > 0) v.baseUsed--;
+  v.baseCd = 0;
+  w.emit({ t: 'uiDodge', f: v.id, attacker: attacker.id, fromX, toX: v.x, y: v.y - v.h / 2 });
+  return true;
 }
 
 // ------------------------------------------------------------------ rasengan / chidori (Naruto, Sasuke: ability 1)
@@ -369,7 +481,7 @@ function orbTouches(hx: number, hy: number, r: number, o: { x: number; y: number
 
 /** The dash stats while this fighter's orb can strike or clash: formed in the windup, or out in the dash. */
 function liveOrb(f: Fighter): DashStats | null {
-  if (!f.alive || f.gone || f.state !== 'special' || f.specialKind !== 'rasengan' || f.recoverAt !== 0) return null;
+  if (!f.alive || f.gone || f.state !== 'special' || f.specialKind !== 'rasengan' || f.recoverAt !== 0 || f.hero === 'jiren') return null; // (Jiren's Eye Force has no orb)
   const d = baseAbility(f)?.dash;
   return d && f.stateTime >= d.windup * DASH_CLASH.formedFrac ? d : null;
 }
@@ -442,7 +554,7 @@ function orbStrike(w: World, f: Fighter, o: Fighter, d: DashStats, p: OrbPower, 
 /**
  * Two orbs meeting (Rasengan vs Chidori, or either against itself) settle in one place once every fighter has
  * moved this tick, so the outcome never depends on fighter order: both dashes end and both fighters get the SAME
- * clash hit (clashHit), from both owners' numbers read before either lands.
+ * clash hit (clashHit), from both owners' numbers read before either lands. The blast goes off at once (no struggle).
  */
 export function resolveOrbClashes(w: World): void {
   const fs = w.fighters;
@@ -462,14 +574,24 @@ export function resolveOrbClashes(w: World): void {
       const y = (oa.y + ob.y) / 2;
       for (const [f, o] of [[a, b], [b, a]] as const) {
         f.swingHit.push(o.id);
-        f.recoverAt = f.stateTime;
         f.vx = 0;
         f.vy = 0;
       }
-      w.emit({ t: 'clash', a: a.id, b: b.id, x, y });
       const hit = clashHit(da, pa, db, pb);
-      clashStrike(w, a, b, hit, x, y);
-      clashStrike(w, b, a, hit, x, y);
+      w.emit({ t: 'clash', a: a.id, b: b.id, x, y });
+      w.emit({ t: 'clashBlast', a: a.id, b: b.id, x, y });
+      for (const f of [a, b]) f.recoverAt = f.stateTime;
+      if (a.master >= 0 || b.master >= 0) {
+        // a shadow clone in the clash: only the clone(s) are thrown back; a real fighter just loses the dash
+        for (const [f, o] of [[a, b], [b, a]] as const) {
+          if (f.master >= 0) clashStrike(w, f, o, { ...hit, knock: ORB_CLASH.cloneKnock, lift: ORB_CLASH.cloneLift, stun: ORB_CLASH.stun, knockdown: true }, x, y);
+        }
+      } else {
+        // two real fighters: both are thrown far back at once, with a short knockdown
+        const blast: ClashHit = { damage: hit.damage, knock: Math.max(hit.knock, ORB_CLASH.knock), lift: Math.min(hit.lift, ORB_CLASH.lift), stun: ORB_CLASH.stun, knockdown: true };
+        clashStrike(w, a, b, blast, x, y);
+        clashStrike(w, b, a, blast, x, y);
+      }
       break; // a's move is over
     }
   }
@@ -532,7 +654,7 @@ function clashStrike(w: World, f: Fighter, o: Fighter, c: ClashHit, x: number, y
     attacker: o.id,
     weapon: baseWeaponId(baseAbility(o)!),
     kind: 'melee',
-    stun: f.hero === 'sasuke' && o.hero === 'naruto' ? 0 : c.stun,
+    stun: c.stun,
     knockdown: c.knockdown,
     x,
     y,
@@ -580,7 +702,8 @@ function chidoriShock(w: World, f: Fighter, victim: Fighter, d: DashStats, p: Or
  * Rasengan contact: the first fighter the orb touches is blasted along the dash. Props get shoved. True on a hit.
  * A fighter whose own orb is coming the other way is left alone here: that is a clash (resolveOrbClashes).
  */
-export function rasenganHit(w: World, f: Fighter, d: DashStats, from?: { x: number; y: number }): boolean {
+/** `guard`: called before a fighter is struck; true = the strike was parried (the dash stops, nothing is dealt). */
+export function rasenganHit(w: World, f: Fighter, d: DashStats, from?: { x: number; y: number }, guard?: (o: Fighter) => boolean): boolean {
   const { x: hx, y: hy } = rasenganPoint(f);
   const r = orbRadius(f, d);
   const p = orbPower(f);
@@ -595,8 +718,10 @@ export function rasenganHit(w: World, f: Fighter, d: DashStats, from?: { x: numb
     if (o === f || o.gone || !o.alive || f.swingHit.includes(o.id)) continue;
     const touching=orbTouches(hx,hy,r,o)||(from&&segmentAabb(from.x,from.y,hx,hy,o.x-o.w/2-r,o.y-o.h-r,o.x+o.w/2+r,o.y+r)>=0);
     if (!touching || clashing(w, f, o)) continue;
+    if (guard?.(o)) return true;
     f.swingHit.push(o.id);
     if (orbStrike(w, f, o, d, p, hx, hy)) return true;
+
   }
   return false;
 }
@@ -821,6 +946,7 @@ export function beamHits(
   weapon: string,
   breakTiles = false,
   crowdMultiplier = 1,
+  launch = 0,
 ): number {
   const { x: x0, y: y0 } = beamOrigin(f);
   const dx = Math.cos(angle) * f.facing;
@@ -858,10 +984,16 @@ export function beamHits(
     if (f.swingHit.includes(o.id)) continue;
     f.swingHit.push(o.id);
     const hx = Math.max(o.x - o.w / 2, Math.min(o.x + o.w / 2, x1));
+    // a rubber guard facing the beam bounces it back as a ki shot (Luffy: see REFLECT)
+    if (reflects(o) && (!weapon.endsWith(':super') || reflectsSupers(o)) && (f.x - o.x) * o.facing >= -4) {
+      reflectBeam(w, o, f, damage * m.dmg * crowd, hx);
+      continue;
+    }
     const connected = applyHit(w, o, {
       damage: damage * m.dmg * crowd,
-      kbX: dx * knock * m.knock,
-      kbY: dy * knock * m.knock - knock * 0.35,
+      // (a fully charged Kamehameha throws the enemy far across the map: the same distance in every form)
+      kbX: launch ? dx * launch : dx * knock * m.knock,
+      kbY: launch ? dy * launch - launch * 0.35 : dy * knock * m.knock - knock * 0.35,
       attacker: f.id,
       weapon,
       kind: 'melee',
@@ -875,7 +1007,21 @@ export function beamHits(
   return actual;
 }
 
+/** A beam that hits a rubber guard turns into a slow ki shot flying back at the one who fired it. */
+function reflectBeam(w: World, o: Fighter, from: Fighter, damage: number, hx: number): void {
+  const x = o.x + o.facing * (o.w / 2 + 3), y = o.y - SHOULDER_Y_STAND + 2;
+  const ang = Math.atan2(from.y - SHOULDER_Y_STAND + 2 - y, from.x - x);
+  const speed = 520;
+  o.blockStun = Math.max(o.blockStun, 0.12);
+  o.guard = Math.max(1, o.guard - damage * 0.2);
+  w.spawnBullet({ x, y, ox: x, oy: y, vx: Math.cos(ang) * speed, vy: Math.sin(ang) * speed,
+    owner: o.id, weapon: o.hero + ':reflect', damage: damage * reflectDamage(o), range: 420, falloff: 1,
+    knock: 160, ricochet: false, pierce: 0, kind: 'ki', gravity: 0, size: 5, tier: 0, form: 0, explosion: null }); // (tier 0: it does not clash with the beam it came from)
+  w.emit({ t: 'reflect', victim: o.id, attacker: from.id, x: hx, y: o.y - o.h / 2, dir: Math.cos(ang) >= 0 ? 1 : -1 });
+}
+
 // ------------------------------------------------------------------ explosive hero balls (Naruto / Goku supers)
+
 
 /** Sasuke's travelling fire jutsu. Uses the normal projectile collision and burn rules. */
 export function fireJutsu(w: World, f: Fighter): void {
@@ -947,7 +1093,9 @@ export function launchBlock(w: World, f: Fighter, sx: number, sy: number, size: 
   let best: { x: number; y: number } | null = null;
   let bestD = Infinity;
   for (const o of w.fighters) {
-    if (o.id === skipId || !isEnemy(w, f, o) || o.invuln > 0) continue;
+    if (o.id === skipId || !isEnemy(w, f, o) || o.invuln > 0 || o.master >= 0) continue; // (a decoy clone never sets the ultimate off)
+    if (reflectsShot(o, 2) && (f.x - o.x) * o.facing > 0) continue; // (a rubber guard facing us: the ultimate is thrown and bounces off it)
+
     if (o.x + o.w / 2 < lo || o.x - o.w / 2 > hi || o.y < top || o.y - o.h > f.y) continue;
     const d = Math.abs(o.x - f.x);
     if (d >= bestD) continue;
@@ -961,7 +1109,79 @@ export function launchBlock(w: World, f: Fighter, sx: number, sy: number, size: 
   return best;
 }
 
+/**
+ * An enemy ultimate projectile flying toward us, and how to meet it with a shot of `speed` px/s released at (sx, sy).
+ * `angle` (relative to f.facing, like stretchAngle) sends the shot to the point where the two meet. When that point is
+ * already behind the muzzle (the enemy shot is almost on us), the shot is released ON the enemy shot (`from`) and flies
+ * straight at it, so they touch on the next tick. null = no enemy ultimate in flight, or it is too late / blocked.
+ */
+/**
+ * The most dangerous enemy attack flying at `f` right now: an enemy ultimate first (soonest), else a big shot
+ * (an ability projectile, tier 1) that is about to arrive. Either side of the fighter (the ultimate turns to face it).
+ */
+export function incomingThreat(w: World, f: Fighter, anyHeight = false): Bullet | null {
+  let best: Bullet | null = null;
+  let bestKey = Infinity;
+  for (const e of w.bullets) {
+    if (!e.active || e.tier < 1) continue;
+    const o = w.fighters[e.owner];
+    if (!o || o === f || o.master === f.id || f.master === o.id || sameTeam(o, f)) continue;
+    if (Math.abs(e.vx) < 1 || (f.x - e.x) * e.vx <= 0) continue; // (not flying toward us)
+    const t = (f.x - e.x) / e.vx;
+    if (t > (e.tier === 2 ? 3 : 1.2)) continue;
+    const yAt = e.y + e.vy * t;
+    if (!(anyHeight && e.tier === 2) && Math.abs(yAt - (f.y - f.h / 2)) > e.size + 70) continue; // (it will miss; an ultimate is still met when it flies by at another height)
+    const key = (e.tier === 2 ? 0 : 100) + t;
+    if (key < bestKey) {
+      bestKey = key;
+      best = e;
+    }
+  }
+  return best;
+}
+
+export function ultIntercept(w: World, f: Fighter, sx: number, sy: number, speed: number, only?: Bullet | null): { angle: number; from: { x: number; y: number } | null } | null {
+  let best: { mx: number; my: number; t: number; ex: number; ey: number } | null = null;
+  for (const e of w.bullets) {
+    if (!e.active || (only ? e !== only : e.tier !== 2)) continue;
+    const o = w.fighters[e.owner];
+    if (!o || o === f || o.master === f.id || f.master === o.id || sameTeam(o, f)) continue;
+    if (e.vx * f.facing >= 0) continue; // (not flying at us)
+    const dx = e.x - sx;
+    const dy = e.y - sy;
+    const a = e.vx * e.vx + e.vy * e.vy - speed * speed;
+    const bq = 2 * (dx * e.vx + dy * e.vy);
+    const c = dx * dx + dy * dy;
+    let t = -1;
+    if (Math.abs(a) < 1e-6) t = bq < 0 ? -c / bq : -1;
+    else {
+      const disc = bq * bq - 4 * a * c;
+      if (disc >= 0) {
+        const r = Math.sqrt(disc);
+        for (const s of [(-bq - r) / (2 * a), (-bq + r) / (2 * a)]) if (s > 0 && (t < 0 || s < t)) t = s;
+      }
+    }
+    if (t <= 0 || t > 3) {
+      // (no solution: it is already right on the muzzle)
+      if (Math.hypot(dx, dy) > 60) continue;
+      t = 0.001;
+    }
+    const mx = e.x + e.vx * t;
+    const my = e.y + e.vy * t;
+    if ((mx - f.x) * f.facing <= 0) continue; // (it will have hit us before)
+    if (!w.map.clearShot(sx, sy, mx, my) && (mx - sx) * f.facing > 0) continue;
+    if (!best || t < best.t) best = { mx, my, t, ex: e.x, ey: e.y };
+  }
+  if (!best) return null;
+  // (a meeting point only a few px ahead of the muzzle would make a near-vertical shot: that counts as "behind" too)
+  if ((best.mx - sx) * f.facing > 48) return { angle: Math.atan2(best.my - sy, Math.max(1, Math.abs(best.mx - sx))), from: null };
+  // behind the muzzle: start on the enemy shot, level with it
+  return { angle: 0, from: { x: best.ex, y: best.ey } };
+}
+
 export function fireBomb(w: World, f: Fighter, b: NonNullable<SuperAbility['bomb']>, level: number): void {
+
+
   const l = Math.max(1, level) - 1;
   const blast = superBlast(f, b, level);
   const weapon = f.hero + ':super';
@@ -975,27 +1195,41 @@ export function fireBomb(w: World, f: Fighter, b: NonNullable<SuperAbility['bomb
   const spirit = b.kind === 'ki';
   const kurama = f.hero === 'naruto' && level === 4;
   const archer = f.hero === 'sasuke' && level >= 3;
+  // an enemy attack is already flying at us (the Bijudama...): the ultimate turns to face it and meets it, whatever it was locked onto
+  const threat = incomingThreat(w, f, true);
+  if (threat) {
+    f.facing = threat.x >= f.x ? 1 : -1;
+    f.lockOn = -1;
+  }
   const locked = f.lockOn >= 0 ? w.fighters[f.lockOn] : null;
   if (locked?.alive && !locked.gone) f.facing = locked.x >= f.x ? 1 : -1;
   const speed = bombSpeed(f.hero, b, level);
   if((archer||kurama)&&locked?.alive&&!locked.gone)f.stretchAngle=avatarShotAngle(f,locked,speed);
   const muzzle=avatarLaunch(f.hero,level,f.stretchAngle);
-  const sx = f.x + f.facing * (kurama||archer ? muzzle.ahead : spirit ? size + 12 : 8);
-  const sy = f.y - (kurama||archer ? muzzle.up : SHOULDER_Y_STAND + 2);
+  let sx = f.x + f.facing * (kurama||archer ? muzzle.ahead : spirit ? size + 12 : 8);
+  let sy = f.y - (kurama||archer ? muzzle.up : SHOULDER_Y_STAND + 2);
   const m = meleeMuls(f);
   f.vx -= f.facing * 60;
   w.emit({ t: 'special', f: f.id, power: f.hero, x: sx, y: sy, scale: 1 + l * 0.5 });
   // enemies ganging up on the hero (inside the launch zone) take it at once
   const trainerId = locked?.pokemon && locked.alive && !locked.gone ? locked.master : -1;
-  const close = launchBlock(w, f, sx, sy, size, trainerId);
+  const close = threat ? null : launchBlock(w, f, sx, sy, size, trainerId); // (an incoming attack is answered first)
   if (close) {
     explode(w, close.x, close.y, blast, f.id, weapon, level);
     return;
   }
+  // an enemy ultimate is already in flight: aim at where ours can meet it, or (it is almost on us) start right on it,
+  // so the two clash in mid-air instead of passing through each other
+  const meet = ultIntercept(w, f, sx, sy, speed, threat);
+  if (meet?.from) {
+    sx = meet.from.x;
+    sy = meet.from.y;
+  }
   // aimed when the move started (manual with Up / Down, else locked onto the enemy being faced); the shot leaves the
   // bow / mouth / hand, so it re-aims from there at where the locked enemy is by now
   const target = f.lockOn >= 0 ? w.fighters[f.lockOn] : null;
-  const angle = target && target.alive && !target.gone && !(archer||kurama) ? leadAngle(f, sx, sy, target, speed) : f.stretchAngle;
+  let angle = target && target.alive && !target.gone && !(archer||kurama) ? leadAngle(f, sx, sy, target, speed) : f.stretchAngle;
+  if (meet) angle = meet.angle;
   f.stretchAngle = angle;
   const bullet = w.spawnBullet({
     x: sx,

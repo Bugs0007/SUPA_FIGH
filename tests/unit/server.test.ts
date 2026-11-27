@@ -16,7 +16,7 @@ function lobby(config: Parameters<TestClient['config']>[0] = {}) {
   b.send({ t: 'join', room: code });
   a.claim();
   b.claim();
-  a.config({ mapId: 'test', mode: 'deathmatch', timeLimit: 30, bots: [], ...config });
+  a.config({ mapId: 'test', mode: 'deathmatch', timeLimit: 30, bots: [], countdown: false, ...config });
   b.send({ t: 'ready', ready: true });
   const room = hub.rooms.get(code)!;
   return { hub, a, b, code, room, session: () => room.session as Session };

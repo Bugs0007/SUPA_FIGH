@@ -100,7 +100,8 @@ export async function playUnder(net: NetSimOptions, opts: { predict?: boolean; c
   until(() => !!a.room, 'room created');
   b.send({ t: 'join', room: a.room!.code });
   for (const c of [a, b]) c.send({ t: 'claim', local: 0, claim: { name: c.name, hero: opts.heroes?.[c === a ? 0 : 1] ?? '', upJumps: true, look: {} } });
-  a.send({ t: 'config', config: { mapId: 'factory', mode: 'deathmatch', timeLimit: 30, bots: [{ hero: 'goku', difficulty: 'normal' }, { hero: '', difficulty: 'hard' }], ...opts.config } });
+  a.send({ t: 'config', config: { mapId: 'factory', mode: 'deathmatch', timeLimit: 30, countdown: false, bots: [{ hero: 'goku', difficulty: 'normal' }, { hero: '', difficulty: 'hard' }], ...opts.config
+ } });
   until(() => a.room?.config.mapId === (opts.config?.mapId ?? 'factory') && b.room?.config.mapId === (opts.config?.mapId ?? 'factory'), 'config reached both');
   b.send({ t: 'ready', ready: true });
   until(() => !!a.room?.peers.find((p) => p.device === 'b')?.ready, 'b ready');

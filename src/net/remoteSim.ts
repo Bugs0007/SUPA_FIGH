@@ -66,7 +66,9 @@ export class RemoteSim {
       const frame: Frame = { ...m, mm: this.lastM };
       for (const old of this.timeline.push(frame, this.now())) this.deliver(old);
       if (this.predictor) {
+        this.predictor.frozen = (this.lastM?.countdownTicks ?? 0) > 0;
         this.frames.set(m.tick, frame);
+
         this.frames.delete(m.tick - 90);
         this.predictor.onSnap(m.tick, m.wid, this.client.rtt, this.match.timeScale);
       }

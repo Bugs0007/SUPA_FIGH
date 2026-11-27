@@ -48,6 +48,18 @@
   .heroes { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; flex-basis: 100%; }
   .heroes .lbl { color: var(--mut); font-size: 13px; }
   .heroes button.f { padding: 3px 10px; font-size: 13px; text-transform: capitalize; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px; }
+  .actions a.btn, .actions button { font: inherit; font-size: 13px; border: 1px solid var(--line); background: var(--card); color: var(--fg); border-radius: 6px; padding: 4px 11px; cursor: pointer; text-decoration: none; }
+  .actions a.btn.pri { background: var(--acc); color: var(--accfg); border-color: var(--acc); font-weight: 600; }
+  .actions label { font-size: 13px; color: var(--mut); display: flex; gap: 5px; align-items: center; }
+  .edits { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
+  .edits h3 { margin: 0 0 8px; font-size: 13px; color: var(--mut); font-weight: 600; }
+  .edits .row { display: flex; flex-wrap: wrap; gap: 14px; }
+  figure.edit { width: 150px; }
+  figure.edit video, figure.edit .ph { aspect-ratio: 9 / 16; width: 100%; background: #000; border-radius: 8px; display: block; }
+  figure.edit .ph { display: flex; align-items: center; justify-content: center; color: var(--mut); font-size: 12px; text-align: center; padding: 6px; }
+  .bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin-top: 6px; }
+  .bar i { display: block; height: 100%; background: var(--acc); }
   .empty { color: var(--mut); text-align: center; padding: 40px 0; }
   @media (max-width: 520px) { figure.short { width: 100%; } }
 </style>
@@ -57,8 +69,9 @@
   <h1>Clip videos</h1>
   <div class="filters" role="group" aria-label="Filter">
     <button class="f" data-f="all" aria-pressed="true">All</button>
-    <button class="f" data-f="short" aria-pressed="false">Shorts</button>
     <button class="f" data-f="landscape" aria-pressed="false">Landscape</button>
+    <button class="f" data-f="short" aria-pressed="false">Auto Shorts</button>
+    <button class="f" data-f="edits" aria-pressed="false">Edited Shorts</button>
   </div>
   <span id="state"></span>
   <div class="heroes" id="heroes" role="group" aria-label="Fighters"></div>
@@ -85,7 +98,7 @@
   function mb(b) { return b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.round(b / 1024) + ' KB'; }
   function fileUrl(n) { return '/__videos/files/' + encodeURIComponent(n); }
   function busyOf(clip) {
-    if (status.current && status.current.clip === clip) return 'rendering…';
+    if (status.current && status.current.clip === clip) return status.current.kind === 'export' ? 'exporting ' + status.current.edit + (status.current.progress ? ' ' + Math.round(status.current.progress.done / status.current.progress.total * 100) + '%' : '…') : 'rendering…';
     for (var i = 0; i < status.queue.length; i++) if (status.queue[i].clip === clip) return 'queued…';
     return '';
   }
@@ -98,7 +111,7 @@
     return out;
   }
   function del(clip, format) {
-    var what = format ? 'the ' + (format === 'short' ? 'Short' : 'Landscape') + ' video (and its music mixes)' : 'ALL videos of this clip and the recorded clip file';
+    var what = format ? 'the ' + (format === 'short' ? 'auto Short' : 'Landscape + master') + ' video (and its music mixes)' : 'ALL videos, edits and exported Shorts of this clip and the recorded clip file';
     if (!confirm('Delete ' + what + ' of\n' + clip + '?\n\nThis cannot be undone.')) return;
     var key = clip + (format ? '.' + format : '');
     deleting[key] = true; sig = ''; render();
@@ -228,6 +241,7 @@
       head.appendChild(dAll);
     }
     c.appendChild(head);
+    if (!e.placeholder) c.appendChild(actions(e));
     var bits = [];
     if (e.heroes && e.heroes.length) bits.push(e.heroes.join(' vs '));
     if (e.map) bits.push('map ' + e.map);
@@ -246,7 +260,8 @@
     }
     var wrap = el('div', 'vids');
     (e.videos || []).forEach(function (v) {
-      if (filter !== 'all' && v.format !== filter) return;
+      if (v.format === 'master') return;
+      if (filter === 'edits' || (filter !== 'all' && v.format !== filter)) return;
       var fig = el('figure', v.format);
       var vid = document.createElement('video');
       vid.controls = true; vid.preload = 'none'; vid.playsInline = true;
@@ -271,8 +286,103 @@
       wrap.appendChild(fig);
     });
     if (wrap.children.length) c.appendChild(wrap);
-    else if (!busy) c.appendChild(el('p', 'meta', 'No ' + (filter === 'all' ? '' : filter + ' ') + 'video yet.'));
+    else if (!busy && filter !== 'edits') c.appendChild(el('p', 'meta', 'No ' + (filter === 'all' ? '' : filter + ' ') + 'video yet.'));
+    if (filter !== 'short' && filter !== 'landscape') c.appendChild(editsBlock(e));
     return c;
+  }
+  function post(url, body) {
+    return fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status)); return j; }); });
+  }
+  function vidOf(e, f) { var l = e.videos || []; for (var i = 0; i < l.length; i++) if (l[i].format === f) return l[i]; return null; }
+  function actions(e) {
+    var row = el('div', 'actions');
+    var master = vidOf(e, 'master');
+    var busy = !!busyOf(e.clip);
+    var ed = el('a', 'btn pri', 'Edit Short');
+    ed.href = '/__videos/edit?clip=' + encodeURIComponent(e.clip);
+    if (!master) { ed.style.opacity = '.5'; ed.title = 'No master video yet: render the landscape video first'; }
+    row.appendChild(ed);
+    var auto = el('button', '', vidOf(e, 'short') ? 'Re-render auto Short' : 'Auto Short');
+    auto.type = 'button'; auto.disabled = busy; auto.title = 'Follow-cam Short (the old automatic one), rendered on demand';
+    auto.addEventListener('click', function () { post('/__videos/render', { clip: e.clip, formats: ['short'] }).then(function () { poll(); }).catch(function (x) { alert(x.message); }); });
+    row.appendChild(auto);
+    if (!vidOf(e, 'landscape')) {
+      var rl = el('button', '', 'Render landscape + master');
+      rl.type = 'button'; rl.disabled = busy;
+      rl.addEventListener('click', function () { post('/__videos/render', { clip: e.clip, formats: ['landscape'] }).then(function () { poll(); }).catch(function (x) { alert(x.message); }); });
+      row.appendChild(rl);
+    }
+    if (master) {
+      var lab = el('label'); lab.title = 'Health bars are baked into the master and landscape video: changing this re-renders them (about 2 minutes). Saved edits stay.';
+      var cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = master.hpbars !== false; cb.disabled = busy;
+      cb.addEventListener('change', function () {
+        var want = cb.checked;
+        if (!confirm('Health bars are baked into the video. Re-render master + landscape of' + String.fromCharCode(10) + e.clip + String.fromCharCode(10) + 'with health bars ' + (want ? 'ON' : 'OFF') + '? (about 2 minutes)')) { cb.checked = !want; return; }
+        post('/__videos/render', { clip: e.clip, formats: ['landscape'], hpbars: want, vsintro: master.vsintro !== false, panels: master.panels === true }).then(function () { poll(); }).catch(function (x) { cb.checked = !want; alert(x.message); });
+      });
+      lab.appendChild(cb); lab.appendChild(document.createTextNode('Health bars (re-renders the master)'));
+      row.appendChild(lab);
+      var vlab = el('label'); vlab.title = 'The VS banner and name tags at the start are baked into the master and landscape video: changing this re-renders them (about 2 minutes). Saved edits stay.';
+      var vcb = document.createElement('input'); vcb.type = 'checkbox'; vcb.checked = master.vsintro !== false; vcb.disabled = busy;
+      vcb.addEventListener('change', function () {
+        var want = vcb.checked;
+        if (!confirm('The VS intro is baked into the video. Re-render master + landscape of' + String.fromCharCode(10) + e.clip + String.fromCharCode(10) + 'with the VS intro ' + (want ? 'ON' : 'OFF') + '? (about 2 minutes)')) { vcb.checked = !want; return; }
+        post('/__videos/render', { clip: e.clip, formats: ['landscape'], hpbars: master.hpbars !== false, vsintro: want, panels: master.panels === true }).then(function () { poll(); }).catch(function (x) { vcb.checked = !want; alert(x.message); });
+      });
+      vlab.appendChild(vcb); vlab.appendChild(document.createTextNode('VS intro (re-renders the master)'));
+      row.appendChild(vlab);
+      var plab = el('label'); plab.title = 'The player panels (name, A/K/S cooldowns, HP, weapon) are baked into the master and landscape video: changing this re-renders them (about 2 minutes). Saved edits stay.';
+      var pcb = document.createElement('input'); pcb.type = 'checkbox'; pcb.checked = master.panels === true; pcb.disabled = busy;
+      pcb.addEventListener('change', function () {
+        var want = pcb.checked;
+        if (!confirm('The player panels are baked into the video. Re-render master + landscape of' + String.fromCharCode(10) + e.clip + String.fromCharCode(10) + 'with the panels ' + (want ? 'ON' : 'OFF') + '? (about 2 minutes)')) { pcb.checked = !want; return; }
+        post('/__videos/render', { clip: e.clip, formats: ['landscape'], hpbars: master.hpbars !== false, vsintro: master.vsintro !== false, panels: want }).then(function () { poll(); }).catch(function (x) { pcb.checked = !want; alert(x.message); });
+      });
+      plab.appendChild(pcb); plab.appendChild(document.createTextNode('Panels (re-renders the master)'));
+      row.appendChild(plab);
+
+
+      var dl = el('a', 'btn', 'Master ' + mb(master.bytes));
+      dl.href = fileUrl(master.file); dl.download = master.file; dl.title = 'Full-resolution master (' + master.seconds + ' s)';
+      row.appendChild(dl);
+    }
+    return row;
+  }
+  function editsBlock(e) {
+    var list = e.edits || [];
+    var blk = el('div', 'edits');
+    blk.appendChild(el('h3', '', 'Edited Shorts (' + list.length + ')'));
+    if (!list.length) { blk.appendChild(el('p', 'meta', 'None yet. Press Edit Short to make one.')); return blk; }
+    var row = el('div', 'row');
+    list.forEach(function (x) {
+      var fig = el('figure', 'edit');
+      if (x.file) {
+        var v = document.createElement('video'); v.controls = true; v.preload = 'none'; v.playsInline = true;
+        if (x.poster) v.poster = fileUrl(x.poster);
+        v.src = fileUrl(x.file); fig.appendChild(v);
+      } else fig.appendChild(el('div', 'ph', 'not exported yet'));
+      var cap = el('figcaption');
+      cap.appendChild(el('span', '', x.name + (x.file ? ' · ' + mb(x.bytes) : '')));
+      var open = el('a', '', 'Edit'); open.href = '/__videos/edit?clip=' + encodeURIComponent(e.clip);
+      cap.appendChild(open);
+      if (x.file) { var a = el('a', 'dl', 'Download'); a.href = fileUrl(x.file); a.download = x.file; cap.appendChild(a); }
+      var d = el('button', 'del', 'Delete'); d.type = 'button';
+      d.addEventListener('click', function () {
+        if (!confirm('Delete the edit "' + x.name + '" and its exported video?')) return;
+        post('/__videos/edits/delete', { clip: e.clip, name: x.name }).catch(function (r) { alert(r.message); })
+          .then(function () { return load('/__videos/index.json').then(function (i) { index = i; sig = ''; render(); }); });
+      });
+      cap.appendChild(d);
+      fig.appendChild(cap);
+      var cur = status.current;
+      if (cur && cur.kind === 'export' && cur.clip === e.clip && cur.edit === x.name) {
+        var bar = el('div', 'bar'); var fill = document.createElement('i'); fill.style.width = (cur.progress ? Math.round(cur.progress.done / cur.progress.total * 100) : 3) + '%'; bar.appendChild(fill); fig.appendChild(bar);
+      }
+      row.appendChild(fig);
+    });
+    blk.appendChild(row);
+    return blk;
   }
   function render() {
     var s = JSON.stringify([filter, heroSel, deleting, index, status.current, status.queue, status.mixing, tracks.length, mixErr]);

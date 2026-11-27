@@ -17,7 +17,10 @@ export type SimEvent =
       kind: HitKind;
       weapon: string;
       corpse: boolean;
+      /** knockback strength (px/s) of the hit, for the impact slow-mo; absent on corpse hits */
+      kb?: number;
     }
+
   | {
       t: 'kill';
       victim: number;
@@ -53,6 +56,10 @@ export type SimEvent =
   | { t: 'escape'; f: number }
   | { t: 'bonk'; x: number; y: number }
   | { t: 'splat'; f: number; x: number; y: number; speed: number }
+  /** a hit fighter smashed through a platform (y = the platform's top, tiles = how many broke, speed = his downward speed) */
+  | { t: 'crash'; f: number; x: number; y: number; tiles: number; speed: number }
+  /** a broken platform tile is back */
+  | { t: 'tileRestore'; tx: number; ty: number; kind: number }
   | { t: 'itemLand'; x: number; y: number; speed: number }
   | { t: 'weaponSpawn'; x: number; y: number; weapon: string }
   | { t: 'corpseLand'; x: number; y: number; speed: number }
@@ -81,7 +88,9 @@ export type SimEvent =
   | { t: 'wave'; dir: number }
   | { t: 'cannon'; x: number; y: number; dir: number }
   // hero powers (M9)
-  | { t: 'transform'; f: number; hero: string; level: number; full: boolean; x: number; y: number }
+  | { t: 'transform'; f: number; hero: string; level: number; full: boolean; x: number; y: number; spirit?: boolean }
+
+  | { t: 'powerUp'; f: number; hero: string; level: number; phase: 'start' | 'burst'; x: number; y: number }
   | { t: 'powerEnd'; f: number; hero: string }
   | { t: 'powerSpawn'; x: number; y: number }
   | { t: 'special'; f: number; power: string; x: number; y: number; scale: number }
@@ -100,12 +109,20 @@ export type SimEvent =
   | { t: 'rosterSpecial'; f: number; hero: string; level: number; phase: 'start' | 'active' | 'end';
       x: number; y: number; ox: number; oy: number; facing: number; radius: number; pulse: number }
   /** two hero ranged attacks of the same caliber met in the air and blew up (radius = the blast) */
-  | { t: 'projectileClash'; x: number; y: number; radius: number }
+  | { t: 'projectileClash'; x: number; y: number; radius: number; ult?: boolean }
+  /** two ultimates met (x, y = where); the blast comes with it as a 'projectileClash' with ult: true */
+  | { t: 'ultClash'; x: number; y: number; a: number; b: number; combo?: boolean }
+  /** Naruto calls his teammates for the team combo ultimate (sim/teamUlt.ts) */
+  | { t: 'comboCall'; f: number; x: number; y: number; n: number }
+  /** the combo volley leaves: `n` heroes merged */
+  | { t: 'comboRelease'; f: number; x: number; y: number; n: number }
+
   /** a hero ranged attack was overpowered by a stronger one and fizzled out */
   | { t: 'projectileFizzle'; x: number; y: number }
   | { t: 'clone'; f: number; x: number; y: number; facing: number; id: number }
   | { t: 'cloneGone'; x: number; y: number }
-  | { t: 'blink'; f: number; fromX: number; fromY: number; toX: number; toY: number }
+  | { t: 'blink'; f: number; fromX: number; fromY: number; toX: number; toY: number; chain?: number }
+
   | { t: 'recall'; f: number; n: number }
   | { t: 'wallwalk'; f: number; x: number; y: number; side: number }
   | { t: 'heroFx'; fx: 'chakra' | 'steam' | 'ki' | 'rasengan'; heavy: boolean; x: number; y: number }
@@ -115,10 +132,28 @@ export type SimEvent =
   | { t: 'rasengan'; f: number; phase: 'form' | 'dash' }
   /** two Rasengan / Chidori orbs met (both fighters took the other's hit); x, y = between the orbs */
   | { t: 'clash'; a: number; b: number; x: number; y: number }
+  /** the orb struggle ends: both (or only the clone) are thrown back (x, y = between the orbs) */
+  | { t: 'clashBlast'; a: number; b: number; x: number; y: number }
+
   | { t: 'rocket'; f: number; x: number; y: number }
   // blocking (hold BLOCK): a blocked hit (chip = damage taken through the guard), a perfect block, a guard break
   | { t: 'block'; victim: number; attacker: number; x: number; y: number; chip: number }
   | { t: 'parry'; victim: number; attacker: number; x: number; y: number }
+  /** an air launch combo starts: `f` throws `victim` up (Naruto: clone uppercut, Sasuke: Almighty Push); chain = reversals so far */
+  | { t: 'airLaunch'; f: number; victim: number; hero: string; chain: number; x: number; y: number }
+  /** a launched fighter parried the follow-up and turns the tables on `victim` */
+  | { t: 'airReverse'; f: number; victim: number; x: number; y: number }
+  /** a slingshot chain step: `n` = which sling of the air sequence (2 or 3) */
+  /** Luffy ultimate telegraph: start (the jump), the charge half way, the release */
+  | { t: 'ultCharge'; f: number; x: number; y: number; p: number; phase: 'start' | 'tick' | 'release' }
+  | { t: 'slingChain'; f: number; x: number; y: number; n: number }
+  /** two slingshots met in the air and bounced apart (`n` = the higher chain count of the two) */
+  | { t: 'slingClash'; a: number; b: number; x: number; y: number; n: number }
+  /** Ultra Instinct: `f` dodged an attack of `attacker` on its own (fromX -> toX is the sidestep) */
+  | { t: 'uiDodge'; f: number; attacker: number; fromX: number; toX: number; y: number }
+
+
   | { t: 'guardBreak'; victim: number; x: number; y: number }
   /** a projectile thrown back by a rubber guard (Gear Fifth): x, y = where it met the guard, dir = which way it leaves (-1 / 1) */
-  | { t: 'reflect'; victim: number; attacker: number; x: number; y: number; dir: number };
+  | { t: 'reflect'; victim: number; attacker: number; x: number; y: number; dir: number; big?: boolean };
+

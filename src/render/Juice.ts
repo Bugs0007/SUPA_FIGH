@@ -15,6 +15,8 @@ import { TK } from '../sim/map/tiles';
 import type { World } from '../sim/world';
 import type { CameraDirector } from './CameraDirector';
 import { formLevel } from './formLevel';
+import { bigBounceFx, slingChainFx, slingClashFx, ultChargeFx } from './ClashFx';
+
 import type { WorldRenderer } from './WorldRenderer';
 import { swordSwing } from './SwordMotion';
 import { FINAL_SPIRIT_REVEAL_SCALE, transformationTiming } from './TransformationArt';
@@ -43,6 +45,7 @@ const SWING_PITCH: Record<string, number> = { knife: 1.4, machete: 1.1, bat: 0.8
 
 const ROSTER_SPECIAL_SOUNDS: Record<string, readonly string[]> = {
   vegeta: ['punch', 'energyHit'],
+  jiren: ['punch', 'thud'],
   zoro: ['swing'],
   sanji: ['swing', 'swing', 'kick'],
   law: ['grab', 'thud'],
@@ -107,7 +110,7 @@ export class Juice {
 
   constructor(
     private r: WorldRenderer,
-    private cam: Pick<CameraDirector, 'x' | 'z' | 'addTrauma' | 'flash'> & Partial<Pick<CameraDirector, 'revealAvatar'>>,
+    private cam: Pick<CameraDirector, 'x' | 'z' | 'addTrauma' | 'flash'> & Partial<Pick<CameraDirector, 'revealAvatar' | 'pushIn'>>,
     private options: { announceMoves?: boolean } = {},
   ) {}
 
@@ -119,9 +122,27 @@ export class Juice {
     audio.play(id, { volume: vol, pan: this.pan(x), pitch });
   }
 
+  /** Ultra Instinct auto dodge: a silver afterimage streak from where he stood to where he is, a ring and a DODGE! pop (basic: to be polished). */
+  private uiDodgeFx(e: Extract<SimEvent, { t: 'uiDodge' }>): void {
+    const fx = this.r.fx;
+    const silver = 0xdfe8ff;
+    const n = 10;
+    for (let i = 0; i <= n; i++) {
+      const k = i / n;
+      fx.spawn({ frame: 'p2', x: e.fromX + (e.toX - e.fromX) * k, y: e.y + (Math.random() - 0.5) * 14, life: 0.3 + 0.2 * (1 - k), a0: 0.85, a1: 0, tint: i % 2 ? 0xffffff : silver, add: true, depth: 63 });
+    }
+    fx.spawn({ frame: 'ring', x: e.fromX, y: e.y, life: 0.3, s0: 0.3, s1: 3, a0: 1, a1: 0, tint: silver, add: true, depth: 64 });
+    fx.glowDot(e.toX, e.y, 0xffffff, 3);
+    // (the copies, the DODGE text and the whoosh come from HeroMomentFx)
+  }
+
   handle(e: SimEvent, w: World): void {
     const fx = this.r.fx;
     fx.gore = settings.gore;
+    this.r.moments.handle(e, w, this.cam);
+    this.r.comboFx.handle(e, w, this.cam);
+
+
     switch (e.t) {
       case 'shot': {
         if (e.weapon.startsWith('ash:')) {
@@ -212,9 +233,32 @@ export class Juice {
         }
         if (v) fx.dust(v.x + v.facing * 10, v.y, 4, 30);
         this.r.views[e.victim]?.kickBelly(16); // (Gear Fourth's tummy bounces the shot back)
-        this.sfx('reflect', e.x, 0.9);
-        this.cam.addTrauma(0.14);
-        this.hitstop = Math.max(this.hitstop, 0.05);
+        if (v?.hero === 'luffy') {
+          // a clear moment: rubber pose, big BOING pop, rubbery rings, hot trail on the shot, heavy hit-stop and kick
+          const gold = 0xffd05a;
+          this.r.views[e.victim]?.boing(!!e.big);
+          this.r.popText(e.x, e.y - 12, 'BOING!', gold, e.big ? 4.2 : 2.4, e.big ? 1.9 : 1.3);
+          if (e.big) bigBounceFx(fx, this.r, e.x, e.y, e.dir);
+
+          for (let i = 0; i < 3; i++) {
+            fx.spawn({ frame: 'ring', x: e.x, y: e.y, life: 0.32 + i * 0.08, s0: 0.3, s1: 2.2 + i * 1.3, a0: 1, a1: 0, tint: i === 1 ? 0xffffff : i === 2 ? 0xff6a4a : gold, add: true, depth: 64 });
+          }
+          fx.glowDot(e.x, e.y, 0xffffff, 3);
+          for (let i = 0; i < 14; i++) {
+            fx.spawn({ frame: 'p1', x: e.x, y: e.y + (Math.random() - 0.5) * 10, vx: e.dir * (140 + Math.random() * 220), vy: (Math.random() - 0.5) * 120, life: 0.3 + Math.random() * 0.3, a0: 1, a1: 0, tint: i % 3 ? gold : 0xffffff, add: true, depth: 42 });
+          }
+          for (const b of w.bullets) {
+            if (b.active && b.owner === e.victim && Math.abs(b.x - e.x) < 28 && Math.abs(b.y - e.y) < 28) this.r.markHot(b);
+          }
+          this.sfx('boing', e.x, 1);
+          this.cam.addTrauma(0.42);
+          this.hitstop = Math.max(this.hitstop, 0.12);
+        } else {
+          this.sfx('reflect', e.x, 0.9);
+          this.cam.addTrauma(0.14);
+          this.hitstop = Math.max(this.hitstop, 0.05);
+        }
+        if (v?.hero === 'luffy') this.sfx('reflect', e.x, 0.7);
         break;
       }
       case 'guardBreak': {
@@ -359,6 +403,23 @@ export class Juice {
         this.sfx('splat', e.x);
         this.cam.addTrauma(0.3);
         this.hitstop = Math.max(this.hitstop, 0.05);
+        break;
+      case 'crash':
+        // a hit fighter smashes through a platform: debris, dust, a crack and a shake
+        fx.chips(e.x, e.y, 6 + e.tiles * 4);
+        fx.shards(e.x, e.y, 6 + e.tiles * 3);
+        fx.dust(e.x, e.y, 4, 50);
+        this.sfx('crash', e.x);
+        // readable crash: shockwave rings, a flash and a big pop text
+        for (let i = 0; i < 2; i++) fx.spawn({ frame: 'ring', x: e.x, y: e.y, life: 0.3 + i * 0.1, s0: 0.3, s1: 2.4 + i * 1.6, a0: 1, a1: 0, tint: i ? 0xffd05a : 0xffffff, add: true, depth: 64 });
+        fx.glowDot(e.x, e.y, 0xfff4cf, 2.5);
+        fx.dust(e.x, e.y, 6, 80);
+        this.r.popText(e.x, e.y - 14, 'CRASH!', 0xffb050, 1.7, 1);
+        this.cam.addTrauma(0.55);
+        this.hitstop = Math.max(this.hitstop, 0.1);
+        break;
+      case 'tileRestore':
+        fx.dust(e.tx * TILE + 8, e.ty * TILE + 8, 1, 14);
         break;
       case 'itemLand':
         this.sfx('impact', e.x, 0.25, 1.6);
@@ -556,10 +617,12 @@ export class Juice {
       // ------------------------------------------------ hero powers (M9)
       case 'transform': {
         const [c0, c1] = levelColors(e.hero, e.level);
-        this.r.heroFx.startTransform(e.f, e.level, c0, c1);
+        const spirit = e.spirit !== false;
+        this.r.heroFx.startTransform(e.f, e.level, c0, c1, spirit);
         this.r.views[e.f]?.onTransform(c1, e.level);
         const timing = e.level > 0 ? transformationTiming(e.hero, e.level) : undefined;
-        if (timing && e.level === 4 && (e.hero === 'naruto' || e.hero === 'sasuke')) {
+        if (spirit && timing && e.level === 4 && (e.hero === 'naruto' || e.hero === 'sasuke')) {
+
           this.cam.revealAvatar?.(e.f, FINAL_SPIRIT_REVEAL_SCALE[e.hero], timing.duration);
         }
         if (!timing) {
@@ -574,12 +637,21 @@ export class Juice {
         this.cam.addTrauma(0.2 + e.level * 0.1);
         this.hitstop = Math.max(this.hitstop, 0.06 + e.level * 0.025);
         const form = e.level > 0 ? (HEROES[e.hero]?.forms[e.level - 1]?.name ?? 'POWER!') : 'POWERED UP!';
-        this.r.floatText(e.x, e.y - 34, form, c0, true);
+        // a BLOCK + PUNCH power-up pops its own big form name (PowerUpFx)
+        if (!this.r.powerUpFx.active(e.f)) this.r.floatText(e.x, e.y - 34, form, c0, true);
         if (e.level > 0) this.ui.push({ t: 'announce', text: `${form}!`, color: c0 });
         break;
       }
+      case 'powerUp': {
+        // BLOCK + PUNCH power-up: a per-hero transformation sequence (render/PowerUpFx.ts); the form itself shows via 'transform'
+        this.r.powerUpFx.handle(e, this.cam);
+        if (e.phase === 'burst') this.hitstop = Math.max(this.hitstop, 0.1);
+        break;
+
+      }
       case 'powerEnd': {
         const f = w.fighters[e.f];
+
         fx.smoke(f.x, f.y - 10, 6, 0x9a96a8);
         this.sfx('powerEnd', f.x);
         break;
@@ -647,8 +719,69 @@ export class Juice {
         }
         break;
       }
+      case 'airLaunch': {
+        const f = w.fighters[e.f];
+        const v = w.fighters[e.victim];
+        const sasuke = e.hero === 'sasuke';
+        const c = sasuke ? 0xb48cff : e.hero === 'luffy' ? 0xff6a4a : e.hero === 'goku' ? 0xffa02a : 0xffd05a;
+
+        fx.flashRing(e.x, e.y, c);
+        fx.motes(e.x, e.y, 8, 0xffffff);
+        for (let i = 0; i < 2; i++) fx.spawn({ frame: 'ring', x: e.x, y: e.y, life: 0.3 + i * 0.08, s0: 0.3, s1: 2 + i * 1.4, a0: 1, a1: 0, tint: i ? 0xffffff : c, add: true, depth: 64 });
+        fx.glowDot(e.x, e.y, c, 2.4);
+        if (v) fx.sparks(e.x, e.y, Math.sign(v.x - (f?.x ?? e.x)) || 1, -0.6, 12, c, 220);
+        if (sasuke && f && v) {
+          // Almighty Push: rings roll from Sasuke towards the victim
+          const n = 4;
+          for (let i = 0; i < n; i++) {
+            const k = (i + 1) / (n + 1);
+            fx.spawn({ frame: 'ring', x: f.x + (v.x - f.x) * k, y: f.y - 12 + (v.y - v.h / 2 - f.y + 12) * k, life: 0.3 + i * 0.05, s0: 0.2, s1: 1.2 + i * 0.5, a0: 0.9, a1: 0, tint: i % 2 ? 0xffffff : 0xb48cff, add: true, depth: 64 });
+          }
+        }
+        this.sfx('kiBlast', e.x, 0.8, 1.2);
+        this.cam.addTrauma(e.chain > 0 ? 0.4 : 0.32);
+        this.hitstop = Math.max(this.hitstop, 0.09);
+        this.r.popText(e.x, e.y - 22, e.chain > 0 ? 'RELAUNCH!' : 'LAUNCH!', c, e.chain > 0 ? 1.9 : 2.2, 1.2);
+        break;
+      }
+      case 'ultCharge': {
+        ultChargeFx(fx, this.r, e.x, e.y, e.p, e.phase);
+        if (e.phase === 'release') { this.cam.addTrauma(0.3); this.sfx('kiBlast', e.x, 0.8, 0.7); }
+        break;
+      }
+      case 'slingChain': {
+        slingChainFx(fx, this.r, e.x, e.y, e.n);
+        this.sfx('kiBlast', e.x, 0.6, 1.3);
+        this.cam.addTrauma(0.1);
+        break;
+      }
+      case 'slingClash': {
+        slingClashFx(fx, this.r, e.x, e.y, e.n);
+        this.sfx('boing', e.x, 0.9);
+        this.sfx('kiBlast', e.x, 1, 0.8);
+        this.cam.addTrauma(0.55);
+        this.hitstop = Math.max(this.hitstop, 0.14);
+        break;
+      }
+      case 'uiDodge':
+        this.uiDodgeFx(e);
+        break;
+      case 'airReverse': {
+
+
+        const gold = hexToNum(P.yellow);
+        fx.flashRing(e.x, e.y, gold);
+        fx.motes(e.x, e.y, 10, gold);
+        this.sfx('parry', e.x, 1, 0.8);
+        this.cam.addTrauma(0.35);
+        this.cam.flash(120, 255, 233, 160);
+        this.hitstop = Math.max(this.hitstop, 0.1);
+        this.r.floatText(e.x, e.y - 24, 'REVERSAL!', gold, true);
+        break;
+      }
       case 'beam': {
         const f = w.fighters[e.f];
+
         this.sfx('kiBlast', f.x, 1, e.super ? 0.7 : 1 - e.power * 0.3);
         this.sfx('chakraBlast', f.x, e.super ? 1 : 0.6, 1.4);
         this.cam.addTrauma(e.super ? 0.7 : 0.25 + e.power * 0.25);
@@ -716,9 +849,13 @@ export class Juice {
           fx.spawn({ frame: 'p2', x: e.fromX + (e.toX - e.fromX) * k, y: e.fromY + (e.toY - e.fromY) * k + (Math.random() - 0.5) * 6, life: 0.2 + 0.15 * k, a0: 0.9, a1: 0, tint: i % 2 ? c1 : c0, add: true, depth: 63 });
         }
         for (const [x, y] of [[e.fromX, e.fromY], [e.toX, e.toY]]) {
-          fx.spawn({ frame: 'ring', x, y, life: 0.2, s0: 0.2, s1: 1.8, a0: 1, a1: 0, tint: style?.core ?? 0xe8fbff, depth: 64 });
-          fx.sparks(x, y, 0, -1, 6, style?.spark ?? 0xfff8c0, 140);
+          fx.spawn({ frame: 'ring', x, y, life: 0.26, s0: 0.3, s1: 3.2, a0: 1, a1: 0, tint: style?.core ?? 0xe8fbff, add: true, depth: 64 });
+          fx.spawn({ frame: 'ring', x, y, life: 0.2, s0: 0.2, s1: 1.8, a0: 1, a1: 0, tint: c0, add: true, depth: 64 });
+          fx.glowDot(x, y - 8, 0xffffff, 3.2); // flash at both ends
+          fx.sparks(x, y, 0, -1, 10, style?.spark ?? 0xfff8c0, 180);
         }
+        this.cam.addTrauma(0.12);
+
         this.sfx('blink', e.toX, 0.9, style ? 1.2 : 1);
         break;
       }
@@ -776,8 +913,25 @@ export class Juice {
         this.cam.addTrauma(0.65);
         break;
       }
+      case 'clashBlast': {
+        // the struggle ends: a big white flash, two shockwave rings, a long shake
+        const c0 = hexToNum('#5ab8ff');
+        this.r.heroFx.startClash(e.x, e.y, c0, 0x83ccff);
+        this.cam.flash(160, 255, 255, 255);
+        fx.spawn({ frame: 'glowBig', x: e.x, y: e.y, life: 0.3, s0: 2, s1: 7, a0: 1, a1: 0, tint: 0xffffff, add: true, depth: 66 });
+        fx.spawn({ frame: 'ring', x: e.x, y: e.y, life: 0.45, s0: 0.3, s1: 8, a0: 1, a1: 0, tint: 0xffffff, depth: 66 });
+        fx.spawn({ frame: 'ring', x: e.x, y: e.y, life: 0.7, s0: 0.2, s1: 12, a0: 0.7, a1: 0, tint: c0, depth: 66 });
+        fx.sparks(e.x, e.y, 0, -1, 40, 0xffffff, 380);
+        fx.smoke(e.x, e.y, 8, 0xb0b8d0);
+        this.sfx('orbClash', e.x, 1, 0.6);
+        this.sfx('chakraBlast', e.x, 0.8, 0.8);
+        this.hitstop = Math.max(this.hitstop, 0.12);
+        this.cam.addTrauma(1);
+        break;
+      }
       case 'rocket':
         fx.chips(e.x, e.y, 4);
+
         fx.spawn({ frame: 'ring', x: e.x, y: e.y, life: 0.15, s0: 0.2, s1: 1, a0: 1, a1: 0, tint: 0xffe0c0, depth: 64 });
         this.sfx('rubberSnap', e.x);
         break;
@@ -833,6 +987,27 @@ export class Juice {
         break;
       }
       case 'projectileClash': {
+        if (e.ult) {
+          // the huge blast: white-out flash, three shockwaves, a long shake and a deep boom
+          const k = e.radius / 48;
+          this.cam.flash(380, 255, 255, 255);
+          fx.spawn({ frame: 'glowBig', x: e.x, y: e.y, life: 0.5, s0: k * 2, s1: k * 9, a0: 1, a1: 0, tint: 0xffffff, add: true, depth: 66 });
+          fx.spawn({ frame: 'boom', x: e.x, y: e.y, life: 0.3, s0: e.radius / 10, s1: e.radius / 4, a0: 1, a1: 0.2, tint: 0xfff4c0, add: true, depth: 66 });
+          fx.spawn({ frame: 'ring', x: e.x, y: e.y, life: 0.5, s0: 0.3, s1: e.radius / 8, a0: 1, a1: 0, tint: 0xffffff, depth: 66 });
+          fx.spawn({ frame: 'ring', x: e.x, y: e.y, life: 0.8, s0: 0.2, s1: e.radius / 6, a0: 0.8, a1: 0, tint: hexToNum(P.yellow2), depth: 66 });
+          fx.spawn({ frame: 'ring', x: e.x, y: e.y, life: 1.1, s0: 0.2, s1: e.radius / 4.5, a0: 0.6, a1: 0, tint: 0x83ccff, depth: 66 });
+          fx.sparks(e.x, e.y, 0, -1, 90, 0xffffff, 520);
+          fx.chips(e.x, e.y, 30);
+          fx.smoke(e.x, e.y, 24, 0x8a8698);
+          this.sfx('explosion', e.x, 1, 0.4);
+          this.sfx('chakraBlast', e.x, 1, 0.45);
+          this.sfx('orbClash', e.x, 1, 0.4);
+          this.cam.addTrauma(1);
+          this.cam.addTrauma(1);
+          this.hitstop = Math.max(this.hitstop, 0.3);
+          break;
+        }
+
         // two attacks of the same caliber blew each other up: a much bigger burst than a normal explosion (whose own
         // fx and sound also play from the 'explosion' event right after this one)
         const k = e.radius / 48;

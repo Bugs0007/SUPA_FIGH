@@ -11,7 +11,9 @@
 
 import type Phaser from 'phaser';
 import type { BotController } from '../ai/bot';
-import { PLAYER_PRESETS } from '../art/appearance';
+import { PLAYER_PRESETS, type Appearance } from '../art/appearance';
+import { heroLook } from '../art/heroArt';
+import { hexToNum, TEAM_COLORS } from '../art/palette';
 import type { SimEvent } from '../sim/events';
 import { emptyIntent, type Intent } from '../sim/intent';
 import { Match, type MatchConfig } from '../sim/match';
@@ -46,7 +48,7 @@ export interface ClipRosterEntry {
 
 export interface ClipHighlight {
   tick: number;
-  type: 'kill' | 'super' | 'form' | 'explosion' | 'clone' | 'ricochet' | 'parry' | 'roundEnd' | 'matchEnd';
+  type: 'kill' | 'super' | 'form' | 'explosion' | 'clone' | 'ricochet' | 'parry' | 'airLaunch' | 'airReverse' | 'roundEnd' | 'matchEnd';
   who: number;
   target?: number;
   detail: string;
@@ -83,6 +85,7 @@ export interface Clip {
     weaponSpawnRate: number;
     powerOrbs: boolean;
     fallDeath: boolean;
+    ghosts: boolean;
     timer?: number;
   };
   config: MatchConfig;
@@ -218,6 +221,8 @@ export class ClipRecorder {
     else if (e.t === 'clone') h.push({ tick, type: 'clone', who: e.f, detail: `slot ${e.id}` });
     else if (e.t === 'ricochet') h.push({ tick, type: 'ricochet', who: -1, detail: `@${Math.round(e.x)},${Math.round(e.y)}` });
     else if (e.t === 'parry') h.push({ tick, type: 'parry', who: e.victim, target: e.attacker, detail: 'parry' });
+    else if (e.t === 'airLaunch') h.push({ tick, type: 'airLaunch', who: e.f, target: e.victim, detail: `${e.hero} chain ${e.chain}` });
+    else if (e.t === 'airReverse') h.push({ tick, type: 'airReverse', who: e.f, target: e.victim, detail: 'reversal' });
   }
 
   private sample(): void {
@@ -243,7 +248,9 @@ export class ClipRecorder {
         weaponSpawnRate: cfg.weaponSpawnRate,
         powerOrbs: !!cfg.heroPowers,
         fallDeath: cfg.fallDeath !== false,
+        ghosts: cfg.mode === 'brawl' && cfg.ghosts !== false,
         timer: cfg.timeLimit,
+
       },
       config: JSON.parse(JSON.stringify(cfg)) as MatchConfig,
       roster: this.roster,
@@ -272,16 +279,25 @@ export function rosterFromConfig(cfg: MatchConfig, extra: Partial<ClipRosterEntr
     human: !f.isBot,
     input: f.isBot ? 'bot' : 'human',
     startForm: f.startForm ?? 0,
+    // same look / colour / label the lobby gives a hero (a clip replay draws these)
+    look: heroLook(f.hero ?? '', PLAYER_PRESETS[i % PLAYER_PRESETS.length]),
+    color: hexToNum(TEAM_COLORS[f.team > 0 ? f.team : 0]),
+    label: f.name,
     ...extra[i],
   }));
+}
+
+/** Look of one clip fighter: the recorded look, else its hero's default look, else a player preset. */
+export function clipLook(r: Pick<ClipRosterEntry, 'look'> | undefined, hero: string, i: number): Appearance {
+  return (r?.look as Appearance | undefined) ?? heroLook(hero, PLAYER_PRESETS[i % PLAYER_PRESETS.length]);
 }
 
 const slug = (s: string) => (s || 'scrapper').toLowerCase().replace(/[^a-z0-9]+/g, '');
 
 export function clipFileName(c: Pick<Clip, 'setup' | 'roster' | 'round'>): string {
-  const h1 = slug(c.roster[0]?.hero ?? '');
-  const h2 = slug(c.roster[1]?.hero ?? '');
-  return `brawlkai-clip-${slug(c.setup.mapId)}-${h1}-vs-${h2}-seed${c.setup.seed}-r${c.round}.json`;
+  // every fighter (clone slots are not in the roster), e.g. naruto-vs-luffy-vs-goku
+  const hs = c.roster.map((r) => slug(r.hero));
+  return `brawlkai-clip-${slug(c.setup.mapId)}-${hs.join('-vs-')}-seed${c.setup.seed}-r${c.round}.json`;
 }
 
 // ------------------------------------------------------------------ replay (pure)
@@ -494,10 +510,11 @@ function clipShot(clip: Clip, name: string): { setup: MatchSceneData; shot: Shot
     const r = clip.roster[i];
     return {
       spawn,
-      // clips made headless (tests) carry no look: fall back to the player presets
-      look: (r?.look as PlayerSetup['look'] | undefined) ?? PLAYER_PRESETS[i % PLAYER_PRESETS.length],
-      color: r?.color ?? 0xffffff,
+      // a roster entry without a look (old or headless clips) falls back to its hero's default look
+      look: clipLook(r, spawn.hero ?? r?.hero ?? '', i),
+      color: r?.color ?? hexToNum(TEAM_COLORS[spawn.team > 0 ? spawn.team : 0]),
       label: '',
+
       // every fighter is driven by the recorded intents; a bot controller only keeps the slot busy
       input: 'bot',
       difficulty: (r?.difficulty as PlayerSetup['difficulty']) ?? 'normal',
@@ -524,6 +541,11 @@ export async function install(game: Phaser.Game): Promise<void> {
 
   // ---------------------------------------------------------------- replay: ?trailer=1&clip=<name or path>
   if (params.has('trailer')) {
+    // ?trailer=1&thumb=p1,p2&map=<id>: the dev-only Shorts thumbnail maker (src/dev/thumbMaker.ts)
+    if (params.has('thumb')) {
+      await (await import('./thumbMaker')).install(game, params);
+      return;
+    }
     const ref = params.get('clip');
     if (!ref) return;
     const clip = await loadClip(ref);

@@ -12,6 +12,7 @@ import { newBullet, type Bullet } from '../sim/projectile';
 import { POKEMON_PARTNERS, trainerTeam, type PokemonSpecies } from '../sim/data/pokemon';
 import { clonePlain, type Rect } from '../sim/snapshot';
 import type { World } from '../sim/world';
+import type { TeamCombo } from '../sim/teamUlt';
 import type { PropType } from '../sim/data/props';
 
 // ------------------------------------------------------------------ field tables
@@ -35,7 +36,10 @@ export const FIGHTER_SPEC: Spec<Fighter> = [
   ['lastShotTime', 'n'], ['inv', 'i'], ['active', 'n'], ['combo', 'n'], ['airKick', 'b'], ['thrownBy', 'n'], ['rot', 'n'],
   ['burn', 'n'], ['burnStyle', 's'], ['speedBoost', 'n'], ['strengthBoost', 'n'], ['cook', 'n'], ['jetting', 'b'], ['carry', 'n'],
   ['ghost', 'b'], ['gx', 'n'], ['gy', 'n'], ['ghostCd', 'n'],
-  ['power', 's'], ['powerLevel', 'n'], ['formHp', 'n'], ['powerTime', 'n'], ['powerMax', 'n'], ['specialCd', 'n'],
+  ['airT', 'n'], ['airHits', 'n'], ['airSeq', 'n'], ['airLock', 'b'], ['airCarry', 'b'], ['airChain', 'n'],
+  ['power', 's'], ['powerLevel', 'n'], ['formBank', 'n'], ['puCd', 'n'], ['formHp', 'n'],
+
+ ['powerTime', 'n'], ['powerMax', 'n'], ['specialCd', 'n'],
   ['formComboCd', 'n'], ['cloneRecallHold', 'n'], ['charge', 'n'], ['specialKind', 's'], ['stretchLen', 'n'], ['stretchAngle', 'n'], ['dashAngle', 'n'], ['baseCd', 'n'], ['baseUsed', 'n'],
   ['baseRecharge', 'n'], ['secondCd', 'n'], ['beamWidth', 'n'], ['flying', 'b'], ['anchorX', 'n'], ['anchorY', 'n'],
   ['recoverAt', 'n'], ['cloneCount', 'n'], ['cloneForm', 'n'], ['wallDir', 'n'], ['armReach', 'n'], ['armBack', 'b'],
@@ -51,7 +55,7 @@ export const FIGHTER_STATIC: readonly string[] = ['id', 'name', 'team', 'isBot',
 export const BULLET_SPEC: Spec<Bullet> = [
   ['x', 'n'], ['y', 'n'], ['vx', 'n'], ['vy', 'n'], ['ox', 'n'], ['oy', 'n'], ['owner', 'n'], ['weapon', 's'], ['kind', 's'],
   ['size', 'n'], ['traveled', 'n'], ['gravity', 'n'], ['form', 'n'], ['tier', 'n'],
-  ['pokemon', 's'], ['target', 'n'], ['homing', 'n'],
+  ['pokemon', 's'], ['target', 'n'], ['homing', 'n'], ['combo', 'n'],
 ];
 export const ITEM_SPEC: Spec<Item> = [
   ['id', 'n'], ['weaponId', 's'], ['ammo', 'n'], ['dur', 'n'], ['x', 'n'], ['y', 'n'], ['vx', 'n'], ['vy', 'n'], ['w', 'n'],
@@ -114,6 +118,8 @@ export interface RenderSnapshot {
   bulletTime: number;
   bulletTimeOwner: number;
   suddenDeath: number;
+  /** the team combo in progress (sim/teamUlt.ts), plain data */
+  combo: TeamCombo | null;
   fighters: (Cell[] | 0)[];
   bullets: Cell[][];
   items: Cell[][];
@@ -141,6 +147,7 @@ export function encodeWorld(w: World): RenderSnapshot {
     bulletTime: r2(w.bulletTime),
     bulletTimeOwner: w.bulletTimeOwner,
     suddenDeath: w.suddenDeath,
+    combo: w.combo ? { ...w.combo, members: [...w.combo.members], arrived: [...w.combo.arrived] } : null,
     fighters: w.fighters.map((f) => (f.master >= 0 && f.gone && !f.alive && (!f.pokemon || f.hp <= 0 && f.pokemon.move === 'follow') ? 0 : encodeRow(f, FIGHTER_SPEC))),
     bullets: w.bullets.filter((b) => b.active).map((b) => encodeRow(b, BULLET_SPEC)),
     items: w.items.filter((i) => i.active).map((i) => encodeRow(i, ITEM_SPEC)),
@@ -182,6 +189,7 @@ export function applyWorld(w: World, s: RenderSnapshot, prev?: PrevPositions): v
   w.bulletTime = s.bulletTime;
   w.bulletTimeOwner = s.bulletTimeOwner;
   w.suddenDeath = s.suddenDeath;
+  w.combo = s.combo ? { ...s.combo, members: [...s.combo.members], arrived: [...s.combo.arrived] } : null;
 
   s.fighters.forEach((row, i) => {
     const f = w.fighters[i];
@@ -283,6 +291,8 @@ export interface MatchRender {
   roundModifiers: string[];
   phase: string;
   phaseTime: number;
+  countdownTicks: number;
+  countdownTotal: number;
   scores: [number, number][];
   roundWinner: number | null;
   matchWinner: number | null;
@@ -306,6 +316,8 @@ export function encodeMatch(m: Match): MatchRender {
     roundModifiers: [...m.roundModifiers],
     phase: m.phase,
     phaseTime: r2(m.phaseTime),
+    countdownTicks: m.countdownTicks,
+    countdownTotal: m.countdownTotal,
     scores: [...m.scores],
     roundWinner: m.roundWinner,
     matchWinner: m.matchWinner,
@@ -330,6 +342,9 @@ export function applyMatch(m: Match, s: MatchRender): void {
   m.roundModifiers = s.roundModifiers;
   m.phase = s.phase as Match['phase'];
   m.phaseTime = s.phaseTime;
+  m.countdownTicks = s.countdownTicks ?? 0;
+  m.countdownTotal = s.countdownTotal ?? 0;
+
   m.scores = new Map(s.scores);
   m.roundWinner = s.roundWinner;
   m.matchWinner = s.matchWinner;

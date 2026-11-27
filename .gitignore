@@ -15,3 +15,6 @@ certs/
 
 # dev clip recorder output (src/dev/clipRecorder.ts)
 clips/
+
+# Supabase keys for dev (see .env.example)
+.env.local

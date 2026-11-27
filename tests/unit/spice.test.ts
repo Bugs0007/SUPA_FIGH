@@ -40,7 +40,7 @@ describe('awards', () => {
 
 describe('bounty', () => {
   it('the leader wears the crown; killing them is announced and worth a point in deathmatch', () => {
-    const m = new Match({ mapId: 'test', mode: 'deathmatch', fighters: [spec('A'), spec('B'), spec('C')], roundsToWin: 3, friendlyFire: false, weaponSpawnRate: 0, seed: 2, timeLimit: 60 });
+    const m = new Match({ mapId: 'test', mode: 'deathmatch', fighters: [spec('A'), spec('B'), spec('C')], roundsToWin: 3, friendlyFire: false, weaponSpawnRate: 0, seed: 2, timeLimit: 60, countdown: false });
     expect(m.bounty).toBe(-1);
     m.stats[1].kills = 3;
     expect(m.bounty).toBe(1);

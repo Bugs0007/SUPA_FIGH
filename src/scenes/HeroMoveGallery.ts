@@ -46,7 +46,7 @@ function describe(hero: string, mode: MoveMode): string {
       return hero === 'sasuke' ? 'CHIDORI + PUNCH CALLS KIRIN: LIGHTNING THAT HOLDS THE ENEMY STUNNED.'
         : hero === 'naruto' ? 'SHADOW CLONES + PUNCH: A CLONE SWINGS NARUTO INTO THE ENEMY (CLONE SLINGSHOT).'
         : hero === 'luffy' ? 'PISTOL + PUNCH, IN EVERY GEAR: GRAB AND KICK AN ENEMY, OR SLINGSHOT FROM AN ANCHOR (JET BAZOOKA).'
-        : 'ATTACK + ABILITY: DRAGON FIST IN SUPER SAIYAN 3. VANISH STRIKE IN THE OTHER POWERED FORMS.';
+        : 'ATTACK + ABILITY: VANISH STRIKE IN EVERY POWERED FORM.';
   }
 }
 
@@ -372,8 +372,9 @@ export class HeroMoveGallery {
         if (dash) {
           const moving = Phaser.Math.Clamp(phase - dash.windup, 0, dash.time);
           f.specialKind = 'rasengan';
-          f.x = f.px = x + moving * Math.min(dash.speed * 0.36, 30 / dash.time);
-          f.vx = moving > 0 && moving < dash.time ? dash.speed : 0;
+          const still = this.hero === 'jiren'; // (Eye Force: he stands still, no dash)
+          f.x = f.px = x + (still ? 0 : moving * Math.min(dash.speed * 0.36, 30 / dash.time));
+          f.vx = !still && moving > 0 && moving < dash.time ? dash.speed : 0;
           f.recoverAt = moving >= dash.time ? dash.windup + dash.time : 0;
         } else if (blink) {
           f.x = f.px = x + (phase >= 0.2 ? 19 : -13);

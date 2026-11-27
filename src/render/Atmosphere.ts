@@ -4,6 +4,7 @@ import { formFx } from '../art/heroArt';
 import { hexToNum } from '../art/palette';
 import { TILE } from '../sim/constants';
 import type { World } from '../sim/world';
+import { VALLEY_LAND } from '../sim/map/maps/valley';
 import { formLevel } from './formLevel';
 
 /** Visual depth only: baked architecture shadows, contact shadows and coloured light. */
@@ -17,7 +18,7 @@ export class Atmosphere {
 
   constructor(private scene: Phaser.Scene, private world: World) {
     const map = world.map;
-    this.accent = ({ leaf: 0xffe4ac, valley: 0x9de1d6, citadel: 0xffdfaa, neon: 0x85dff4, ship: 0xc8efff, docks: 0xffbf8d, factory: 0xff9954, lab: 0x67e8cf, alien: 0xad9aff, mine: 0xd4bb94, dojo: 0xffc890, museum: 0xc8d8f0 } as Record<string, number>)[world.def.theme] ?? 0xa6bbee;
+    this.accent = ({ leaf: 0xffe4ac, valley: 0x9de1d6, citadel: 0xffdfaa, neon: 0x85dff4, ship: 0xc8efff, docks: 0xffbf8d, factory: 0xff9954, lab: 0x67e8cf, alien: 0xad9aff, mine: 0xd4bb94, dojo: 0xffc890, museum: 0xc8d8f0, celestial: 0xffd890, void: 0xb8b4ff } as Record<string, number>)[world.def.theme] ?? 0xa6bbee;
     this.architecture = scene.add.renderTexture(0, 0, map.pxW, map.pxH).setOrigin(0).setDepth(19);
     this.surfaces = scene.add.renderTexture(0, 0, map.pxW, map.pxH).setOrigin(0).setDepth(20.5);
     this.contact = scene.add.graphics().setDepth(31);
@@ -35,6 +36,8 @@ export class Atmosphere {
     for (let ty = 0; ty < map.h; ty++) for (let tx = 0; tx < map.w; tx++) {
       const d = map.def(tx, ty);
       roofDistance[tx] = d.solid ? roofDistance[tx] + 1 : 0;
+      // the valley's river bed is not a visible tile: it is deep water (valleyArt.ts), so no tile light / shade on it
+      if (this.world.def.theme === 'valley' && ty >= VALLEY_LAND.riverBed && tx > VALLEY_LAND.cliffX && tx < map.w - 1 - VALLEY_LAND.cliffX) continue;
       if (!d.solid && !d.oneWay) continue;
       const x = tx * TILE;
       const y = ty * TILE;

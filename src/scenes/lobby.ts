@@ -7,10 +7,13 @@ import { hexToNum, TEAM_COLORS } from '../art/palette';
 import type { Difficulty } from '../ai/botData';
 import { isTouchDevice } from '../game/display';
 import { load, save } from '../game/storage';
+import { settings } from '../game/settings';
+
 import { profiles, saveProfiles } from '../game/profiles';
 import { maxLevel } from '../sim/data/heroes';
 import { pokemonSpecies, pokemonStage, pokemonTeam, type PokemonSpecies } from '../sim/data/pokemon';
 import type { GameMode } from '../sim/match';
+import type { SpawnSpot } from '../sim/spawnSpot';
 import type { MatchSceneData, PlayerSetup } from './MatchScene';
 import { PLAYER_COLORS } from './ui';
 
@@ -63,6 +66,13 @@ export interface LobbyCfg {
   heroPowers: boolean;
   /** falling out of the map kills; off = the fighter is thrown back in (shared with the Settings menu / Quick Match) */
   fallDeath: boolean;
+  /** dead fighters rise as ghosts and haunt the living (Brawl) */
+  ghosts: boolean;
+  /**
+   * custom start spots per map id, one entry per slot (index = slot number; null / missing = the map's own spawn).
+   * Set on the START SPOTS screen (SpawnPlacerScene); a random map always uses the map spawns.
+   */
+  spawns?: Record<string, (SpawnSpot | null)[]>;
 }
 
 export const MAX_SLOTS = 10;
@@ -78,7 +88,7 @@ export function defaultLobby(): LobbyCfg {
     hero: '',
     form: 0,
   }));
-  return { slots, mapId: 'test', mode: 'brawl', roundsToWin: 5, timeLimit: 180, friendlyFire: false, weaponSpawnRate: 1, suddenDeath: 75, chaos: false, heroPowers: true, fallDeath: true };
+  return { slots, mapId: 'test', mode: 'brawl', roundsToWin: 5, timeLimit: 180, friendlyFire: false, weaponSpawnRate: 1, suddenDeath: 75, chaos: false, heroPowers: true, fallDeath: true, ghosts: true };
 }
 
 /** Keyboard player index of a slot kind (kb0 -> 0, kb1 -> 1), else -1. */
@@ -147,13 +157,26 @@ export function lobbyProblem(c: LobbyCfg): string | null {
   return null;
 }
 
+/** The custom start spot of slot i on the current map (null = the map's own spawn). */
+export function slotSpawn(c: LobbyCfg, i: number): SpawnSpot | null {
+  if (c.mapId === 'random') return null;
+  const p = c.spawns?.[c.mapId]?.[i];
+  return p && Number.isFinite(p.x) && Number.isFinite(p.y) ? { x: p.x, y: p.y } : null;
+}
+
+/** How many active slots have a custom start spot on the current map. */
+export function placedSpawns(c: LobbyCfg): number {
+  return c.slots.filter((s, i) => s.kind !== 'empty' && slotSpawn(c, i)).length;
+}
+
 /** Build the match from the lobby. Humans get P1..P4 labels/colors in slot order. */
 export function lobbyToMatch(c: LobbyCfg, seed: number): MatchSceneData {
   const players: PlayerSetup[] = [];
   let human = 0;
   let bot = 0;
-  for (const s of c.slots) {
+  for (const [slotIndex, s] of c.slots.entries()) {
     if (s.kind === 'empty') continue;
+    const spawnAt = slotSpawn(c, slotIndex) ?? undefined;
     const isBot = s.kind === 'bot';
     const kb = keyboardIndex(s.kind);
     const label = isBot ? 'B' + ++bot : kb >= 0 ? profiles[kb].name : 'P' + ++human;
@@ -163,7 +186,7 @@ export function lobbyToMatch(c: LobbyCfg, seed: number): MatchSceneData {
     players.push({
       spawn: { name: label, team: s.team, isBot, upJumps: kb >= 0, hero: s.hero || undefined, abilityHero: s.hero ? undefined : s.abilityHero,
         startForm: startForm || undefined, pokemon: s.hero === 'ash' ? pokemonSpecies(s.pokemon) : undefined,
-        pokemonTeam: s.hero === 'ash' ? pokemonTeam(s.pokemonTeam, pokemonSpecies(s.pokemon)) : undefined },
+        pokemonTeam: s.hero === 'ash' ? pokemonTeam(s.pokemonTeam, pokemonSpecies(s.pokemon)) : undefined, spawnAt },
       look: heroLook(s.hero, s.look),
       color,
       label,
@@ -185,6 +208,8 @@ export function lobbyToMatch(c: LobbyCfg, seed: number): MatchSceneData {
       chaos: c.chaos,
       heroPowers: c.heroPowers,
       fallDeath: c.fallDeath,
+      ghosts: c.ghosts !== false,
+      impactSlowmo: settings.impactSlowmo,
       seed,
     },
   };

@@ -1,12 +1,16 @@
 // Hero ranged attacks meeting in the air: equal calibers clash in a big blast, a higher caliber overpowers the other.
 import { describe, expect, it } from 'vitest';
 import { caliber } from '../../src/sim/clash';
-import { CLASH, HEROES, bombSpeed } from '../../src/sim/data/heroes';
+import { HEROES, ULT_CLASH, LUFFY_ULT, bombSpeed } from '../../src/sim/data/heroes';
 import type { SimEvent } from '../../src/sim/events';
 import type { Intent } from '../../src/sim/intent';
-import { superBlast, transform } from '../../src/sim/hero';
+import { superBlast, transform as bankForm, revealForm } from '../../src/sim/hero';
 import { World } from '../../src/sim/world';
 import { FLAT, shortUltimateWindups, intent, run } from './helpers';
+
+/** an orb, and the form shown at once (in a match orbs only bank a form until the ultimate fires; these tests are about the form,
+    so the first form also comes with a charged ultimate, as orbs used to give) */
+const transform = (...a: Parameters<typeof bankForm>): number => { const first = a[1].power !== 'hero'; const l = bankForm(...a); revealForm(...a); if (first) a[1].specialCd = 0; return l; };
 
 shortUltimateWindups(); // (about aim / damage / collisions, not the long real wind-up)
 
@@ -70,17 +74,16 @@ describe('equal calibers clash', () => {
     const who: Who[] = [{ hero: 'sasuke', x: 60, level: 4, team: 1 }, { hero: 'sasuke', x: 420, level: 4, team: 2 }, { x: 240, team: 3, facing: 1 }];
     const w = duel(who);
     w.fighters[2].invuln = 999; // (projectiles skip i-frames, blasts do not)
-    const events = play(w, 120, (t, i) => (i < 2 && t === 0 ? { ...SUPER, moveY: 1 } : {}));
+    const events = play(w, 240, (t, i) => (i < 2 && t === 0 ? { ...SUPER, moveY: 1 } : {}));
     const c = clashes(events);
     expect(c).toHaveLength(1);
     const boom = c[0].t === 'projectileClash' ? c[0] : null;
     expect(boom!.x).toBeGreaterThan(200);
     expect(boom!.x).toBeLessThan(280);
     expect(boom!.y).toBeLessThan(144 - 22); // in the air, above everyone's heads
-    expect(boom!.radius).toBeCloseTo(84 * CLASH.radiusMul, 3); // the bigger blast (both 84 px) x 1.25
+    expect(boom!.radius).toBe(ULT_CLASH.radius); // two ultimates: the huge blast
+    expect(events.some((e) => e.t === 'ultClash')).toBe(true);
     expect(w.bullets.some((b) => b.active && b.weapon === 'sasuke:super')).toBe(false);
-    expect(hitsBy(events, 'sasuke:super', 0)).toBe(0); // neither arrow got through
-    expect(hitsBy(events, 'sasuke:super', 1)).toBe(0);
     expect(w.fighters[2].hp).toBeLessThan(w.fighters[2].maxHp); // the bystander under the blast
   });
 
@@ -101,6 +104,89 @@ describe('equal calibers clash', () => {
     expect(events.some((e) => e.t === 'hit' && e.weapon === 'goku:second' && e.kind !== 'explosion')).toBe(false);
     const c = clashes(events)[0];
     expect(c.t === 'projectileClash' && Math.abs(c.x - 240)).toBeLessThan(3); // halfway between them
+  });
+});
+
+describe('ultimate vs ultimate', () => {
+  it('two ults fired from 280+ px apart at different heights meet, blast at once and throw both fighters', () => {
+    for (const [hero, other] of [['sasuke', 'sasuke'], ['naruto', 'sasuke']] as const) {
+      const w = duel([{ hero, x: 40, level: 4, team: 1 }, { hero: other, x: 440, level: 4, team: 2 }]);
+      const [a, b] = w.fighters;
+      const hold = (f: typeof a, y: number) => { f.y = f.py = y; f.vy = 0; f.invuln = 0; };
+      hold(a, 144);
+      hold(b, 96); // a different height, held in the air
+      const hp0 = [a.hp + a.formHp, b.hp + b.formHp];
+      let blastTick = -1;
+      const events: SimEvent[] = [];
+      for (let t = 0; t < 420 && blastTick < 0; t++) {
+        hold(b, 96);
+        w.step(w.fighters.map((_, i) => intent(t === 0 ? SUPER : {}) && (t === 0 ? intent(SUPER) : intent())));
+        for (const e of w.events) {
+          if (e.t === 'projectileClash' && e.ult) blastTick = t;
+        }
+        events.push(...w.events);
+        w.events.length = 0;
+      }
+      const id = `${hero} vs ${other}`;
+      expect(blastTick, id).toBeGreaterThan(0);
+      expect(events.some((e) => e.t === 'ultClash'), id).toBe(true);
+      expect(clashes(events), id).toHaveLength(1);
+      expect(w.bullets.some((x) => x.active && x.tier === 2), id).toBe(false);
+      const after = [a.hp + a.formHp, b.hp + b.formHp];
+      expect(after[0], id).toBeLessThan(hp0[0]);
+      expect(after[1], id).toBeLessThan(hp0[1]);
+      // both are thrown away from the middle
+      expect(a.vx, id).toBeLessThan(-100);
+      expect(b.vx, id).toBeGreaterThan(100);
+    }
+  });
+
+  it('an ult fired while the enemy ult is in flight is aimed at its path (meets it even when the enemy is at another height)', () => {
+    const w = duel([{ hero: 'sasuke', x: 40, level: 4, team: 1 }, { hero: 'sasuke', x: 440, level: 4, team: 2 }]);
+    const b = w.fighters[1];
+    b.y = b.py = 96;
+    // a's ult flies level; then b fires a little later, while a's shot is already out
+    let ev: SimEvent[] = [];
+    for (let t = 0; t < 400; t++) {
+      b.y = b.py = 96; b.vy = 0;
+      w.step([intent(t === 0 ? SUPER : {}), intent(t === 12 ? SUPER : {})]);
+      ev.push(...w.events);
+      w.events.length = 0;
+    }
+    expect(ev.some((e) => e.t === 'ultClash')).toBe(true);
+    expect(ev.some((e) => e.t === 'projectileClash' && e.ult)).toBe(true);
+  });
+
+  it('two ults fired together from a short distance (the muzzles start past each other) still clash', () => {
+    for (const gap of [220, 260]) {
+      const w = duel([{ hero: 'naruto', x: 240 - gap / 2, level: 4, team: 1 }, { hero: 'sasuke', x: 240 + gap / 2, level: 4, team: 2 }]);
+      const ev = play(w, 200, (t) => (t === 0 ? SUPER : {}));
+      expect(ev.some((e) => e.t === 'ultClash'), 'gap ' + gap).toBe(true);
+    }
+  });
+
+  it('with shadow clones in front of him, his ult still meets the real Naruto\'s incoming Bijudama', () => {
+    const w = duel([{ hero: 'naruto', x: 40, level: 4, team: 1 }, { hero: 'sasuke', x: 420, level: 4, team: 2 }, { hero: 'naruto', x: 330, team: 1 }, { hero: 'naruto', x: 300, team: 1 }]);
+    w.fighters[2].master = 0;
+    w.fighters[3].master = 0;
+    // Sasuke answers a little after Naruto starts (the clones are the nearer targets), so his shot leaves while the Bijudama is out
+    const ev = play(w, 320, (t, i) => ((i === 0 && t === 0) || (i === 1 && t === 12) ? SUPER : {}));
+    expect(ev.some((e) => e.t === 'ultClash')).toBe(true);
+  });
+
+  it('with no attack coming, his ult locks onto the real Naruto, never a shadow clone', () => {
+    const w = duel([{ hero: 'sasuke', x: 60, level: 4, team: 2 }, { hero: 'naruto', x: 330, team: 1 }, { hero: 'naruto', x: 250, team: 1 }, { hero: 'naruto', x: 200, team: 1 }]);
+    w.fighters[2].master = 1;
+    w.fighters[3].master = 1;
+    play(w, 6, (t, i) => (i === 0 && t === 0 ? SUPER : {}));
+    expect(w.fighters[0].lockOn).toBe(1);
+  });
+
+  it('an ult flies through a fighter who is loading his own ult, so his answer can still meet it', () => {
+    const w = duel([{ hero: 'naruto', x: 60, level: 4, team: 1 }, { hero: 'sasuke', x: 360, level: 4, team: 2 }]);
+    const ev = play(w, 300, (t, i) => (i === 0 ? (t === 0 ? SUPER : {}) : t === 5 ? SUPER : {}));
+    expect(ev.some((e) => e.t === 'ultClash')).toBe(true);
+    expect(ev.filter((e) => e.t === 'hit' && e.weapon === 'naruto:super' && e.victim === 1 && !e.corpse).length).toBe(0);
   });
 });
 
@@ -127,7 +213,7 @@ describe('a higher caliber overpowers', () => {
   }
 
   for (const order of ['sasuke first', 'naruto first'] as const) {
-    it(`same tier: Sasuke's form-4 arrow beats Naruto's form-3 bomb (${order} in the fighter list)`, () => {
+    it(`same tier: Sasuke's form-4 arrow and Naruto's form-3 bomb still clash (${order} in the fighter list)`, () => {
       const s: Who = { hero: 'sasuke', x: 60, level: 4, team: 1 };
       const n: Who = { hero: 'naruto', x: 420, level: 3, team: 2 };
       const w = duel(order === 'sasuke first' ? [s, n] : [n, s]);
@@ -146,11 +232,10 @@ describe('a higher caliber overpowers', () => {
         });
       }
       const events = play(w, 200);
-      expect(clashes(events)).toHaveLength(0);
-      expect(fizzles(events)).toHaveLength(1);
-      expect(hitsBy(events, 'naruto:super', si)).toBe(0);
-      expect(hitsBy(events, 'sasuke:super', ni)).toBe(1);
-      expect(events.some((e) => e.t === 'explosion' && e.weapon === 'naruto:super')).toBe(false);
+      // two ultimates always clash (ULT_CLASH.alwaysClash), the forms do not matter
+      expect(events.some((e) => e.t === 'ultClash')).toBe(true);
+      expect(clashes(events)).toHaveLength(1);
+      expect(fizzles(events)).toHaveLength(0); // (nothing flew on)
     });
   }
 
@@ -186,7 +271,7 @@ describe("Luffy's giant fist head is a super too", () => {
   // Naruto's bomb leaves at 0.45 s and flies left; Luffy throws the fist so its head is out when the bomb arrives
   const fistVsBomb = (luffy: number, naruto: number) => {
     const w = duel([{ hero: 'luffy', x: 60, level: luffy, team: 1 }, { hero: 'naruto', x: 420, level: naruto, team: 2 }]);
-    const events = play(w, 150, (t, i) => ((i === 0 && t === 40) || (i === 1 && t === 0) ? SUPER : {}));
+    const events = play(w, 150 + Math.round((LUFFY_ULT.rise + LUFFY_ULT.charge - 0.87) * 60), (t, i) => ((i === 0 && t === 0) || (i === 1 && t === 12 + Math.round((LUFFY_ULT.rise + LUFFY_ULT.charge - 0.87) * 60)) ? SUPER : {}));
     return { w, events };
   };
 
@@ -198,12 +283,11 @@ describe("Luffy's giant fist head is a super too", () => {
     expect(events.some((e) => e.t === 'hit' && e.weapon === 'luffy:super' && e.victim === 1 && e.kind === 'melee')).toBe(false);
   });
 
-  it('a higher form fist smashes the bomb and reaches Naruto', () => {
+  it('a higher form fist and the bomb still clash (two ultimates)', () => {
     const { events } = fistVsBomb(3, 2);
-    expect(clashes(events)).toHaveLength(0);
-    expect(fizzles(events)).toHaveLength(1);
+    expect(clashes(events)).toHaveLength(1);
+    expect(events.some((e) => e.t === 'ultClash')).toBe(true);
     expect(hitsBy(events, 'naruto:super', 0)).toBe(0);
-    expect(hitsBy(events, 'luffy:super', 1)).toBeGreaterThanOrEqual(1);
   });
 });
 

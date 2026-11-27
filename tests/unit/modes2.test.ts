@@ -14,6 +14,7 @@ const cfg = (mode: GameMode, n = 4, over: Partial<MatchConfig> = {}): MatchConfi
   friendlyFire: false,
   weaponSpawnRate: 1,
   seed: 6,
+  countdown: false,
   timeLimit: 240,
   ...over,
 });

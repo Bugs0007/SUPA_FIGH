@@ -21,10 +21,10 @@ const stateClose: Record<string, number> = {};
 const results = [{ damage: 0, kills: 0, roundsWon: 0 }, { damage: 0, kills: 0, roundsWon: 0 }];
 for (let m = 0; m < matches; m++) {
   const match = new Match({
-    mapId: map, mode: 'brawl', roundsToWin: 99, friendlyFire: false, weaponSpawnRate: 0, seed: 11 + m * 7, heroPowers: false,
+    mapId: map, mode: 'brawl', roundsToWin: 99, friendlyFire: false, weaponSpawnRate: 0, seed: 11 + m * 7, heroPowers: false, countdown: false,
     fighters: [
-      { name: 'A', team: 0, isBot: true, upJumps: false, hero: ha, startForm: form },
-      { name: 'B', team: 0, isBot: true, upJumps: false, hero: hb, startForm: form },
+      { name: 'A', team: 0, isBot: true, upJumps: false, hero: ha, startForm: form, showForm: true },
+      { name: 'B', team: 0, isBot: true, upJumps: false, hero: hb, startForm: form, showForm: true },
     ],
   } as any);
   const bots = match.world.fighters.map((f, i) => new BotController(() => match.world, i, { difficulty: diff, seed: 5 + m, clone: f.master >= 0 }));

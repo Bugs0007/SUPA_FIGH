@@ -7,6 +7,7 @@ import { World } from '../../src/sim/world';
 
 const def = MAPS.valley;
 const map = new TileMap(parseMap(def));
+const inBoulder = (x: number, y: number) => VALLEY_LAND.boulders.some(([x0, y0, x1, y1]) => x >= x0 && x <= x1 && y >= y0 && y <= y1);
 
 describe('Valley of the End map', () => {
   it('is registered as "valley" in the old Waterfall Valley slot, with its own theme and blurb', () => {
@@ -18,14 +19,13 @@ describe('Valley of the End map', () => {
     expect(ids.indexOf('citadel')).toBe(ids.indexOf('valley') + 1);
   });
 
-  it('is 80x40 and mirror-symmetric (Madara mirrors Hashirama), apart from the centre power orbs', () => {
+  it('is 80x44 and mirror-symmetric (Madara mirrors Hashirama), apart from the power orbs and the boulders in the falls', () => {
     expect(def.rows.length).toBe(VALLEY_H);
-    for (const r of def.rows) {
+    def.rows.forEach((r, y) => {
       expect(r.length).toBe(VALLEY_W);
-      const mirrored = r.split('').reverse().join('');
-      const strip = (s: string) => s.replace(/P/g, '.');
-      expect(strip(r)).toBe(strip(mirrored));
-    }
+      const strip = (s: string, flip: boolean) => s.split('').map((c, x) => (c === 'P' || inBoulder(flip ? VALLEY_W - 1 - x : x, y) ? '.' : c)).join('');
+      expect(strip(r, false)).toBe(strip(r.split('').reverse().join(''), true));
+    });
   });
 
   it('every statue part is solid stone on both sides (the art paints exactly these cells)', () => {
@@ -37,32 +37,32 @@ describe('Valley of the End map', () => {
     }
   });
 
-  it('the river is a standable riverbed across the whole gorge: no deadly water, nowhere to fall out', () => {
+  it('the river is a standable riverbed across the whole gorge, and the falls drop 20 rows from the lip to it', () => {
     expect(def.rows.join('')).not.toContain('~');
     for (let x = 0; x < VALLEY_W; x++) expect(map.def(x, VALLEY_LAND.riverBed).solid, `riverbed at ${x}`).toBe(true);
-    // open water above the bed from cliff to cliff, except where the two rocks stand at the foot of the falls
-    const rocks = (x: number) => {
-      const lx = x < VALLEY_W / 2 ? x : VALLEY_W - 1 - x;
-      return lx >= VALLEY_LAND.rockLow[0] && lx <= VALLEY_LAND.rockHigh[2];
-    };
-    for (let x = VALLEY_LAND.cliffX + 1; x < VALLEY_W - 1 - VALLEY_LAND.cliffX; x++) expect(map.def(x, VALLEY_LAND.riverBed - 1).solid, `x ${x}`).toBe(rocks(x));
+    expect(VALLEY_LAND.riverBed - VALLEY_LAND.lip).toBeGreaterThanOrEqual(16);
+    // open water / air under the lip, between the statues: only the one-way boulders stand in the falls
+    for (let y = VALLEY_LAND.lip + 1; y < VALLEY_LAND.riverBed; y++) for (let x = VALLEY_LAND.lipX0; x <= VALLEY_LAND.lipX1; x++) {
+      expect(map.def(x, y).solid, `${x},${y}`).toBe(false);
+      if (inBoulder(x, y)) expect(map.isOneWay(x, y), `boulder ${x},${y}`).toBe(true);
+    }
   });
 
-  it('spawns on both heads, both raised hands and in the river; power orbs on the stone forearm and between the rocks', () => {
+  it('spawns on both heads first (Naruto left, Sasuke right); power orbs on the heads and the river', () => {
     const p = parseMap(def);
-    const at = (tx: number, ty: number) => p.spawns.some((s) => s.x === tx * 16 + 8 && s.y === (ty + 1) * 16);
     const head = VALLEY_STATUE.head;
-    expect(at(10, head[1] - 1) && at(VALLEY_W - 1 - 10, head[1] - 1)).toBe(true);
-    expect(at(17, VALLEY_STATUE.hand[1] - 1) && at(VALLEY_W - 1 - 17, VALLEY_STATUE.hand[1] - 1)).toBe(true);
+    expect(def.orderedSpawns).toBe(true);
+    expect(p.spawns[0]).toEqual({ x: 14 * 16 + 8, y: head[1] * 16 });
+    expect(p.spawns[1]).toEqual({ x: (VALLEY_W - 1 - 14) * 16 + 8, y: head[1] * 16 });
     expect(p.spawns.filter((s) => s.y === VALLEY_LAND.riverBed * 16).length).toBe(2);
-    expect(p.powerSpawns.map((s) => s.y / 16)).toEqual([VALLEY_LAND.bridge[1], VALLEY_LAND.riverBed]);
+    expect(p.powerSpawns.map((s) => s.y / 16).sort((a, b) => a - b)).toEqual([head[1], head[1], VALLEY_LAND.riverBed]);
     expect(p.weaponSpawns.length).toBe(8);
   });
 
-  it('a fighter falling from the top of the gorge lands in the river alive', () => {
+  it('the lip of the falls spans the gap between the statues, and a fighter falling from the sky lands on it, alive', () => {
     const w = new World(def, [{ name: 'A', team: 1, isBot: false, upJumps: false }], { friendlyFire: false, weaponSpawnRate: 0, gravityScale: 1 }, 3);
     const f = w.fighters[0];
-    f.x = 19 * 16 + 8;
+    f.x = 30 * 16 + 8;
     f.y = 2 * 16;
     f.vx = 0;
     f.vy = 0;
@@ -72,6 +72,7 @@ describe('Valley of the End map', () => {
     }
     expect(f.alive).toBe(true);
     expect(f.grounded).toBe(true);
-    expect(f.y).toBe(VALLEY_LAND.riverBed * 16);
+    expect(f.y).toBe(VALLEY_LAND.lip * 16);
+    for (let x = VALLEY_LAND.lipX0; x <= VALLEY_LAND.lipX1; x++) expect(map.isOneWay(x, VALLEY_LAND.lip), `lip ${x}`).toBe(true);
   });
 });

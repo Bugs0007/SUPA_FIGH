@@ -5,7 +5,7 @@ import { formFx } from '../art/heroArt';
 import { armSprite } from '../art/avatarSprites';
 import { hexToNum } from '../art/palette';
 import { paintRuns } from '../art/pixelRaster';
-import type { FighterView } from './FighterView';
+import { narutoSwingTime, type FighterView } from './FighterView';
 import { formLevel } from './formLevel';
 import { CLONE_SLINGSHOT } from '../sim/data/heroes';
 
@@ -169,8 +169,8 @@ export class HeroChoreography {
   }
 
   slingshot(v: FighterView, x: number, y: number): void {
-    const t=v.fighter.stateTime;
-    if(t>=CLONE_SLINGSHOT.windup)return;
+    const t=narutoSwingTime(v.fighter);
+    if(t<0)return;
     const helpers=this.echoes.get(v.fighter.id)??[];
     const e=helpers[0];if(!e)return;
     const a=t/CLONE_SLINGSHOT.windup*Math.PI*2*CLONE_SLINGSHOT.turns,d=v.fighter.facing;
@@ -181,8 +181,27 @@ export class HeroChoreography {
     this.curve(this.front,[x,y-16,x+d*5,y-18,hx,hy,hx,hy],hexToNum(v.lookFor(formLevel(v.fighter)).skin),2,.95);
   }
 
+  /** Air launch: echo 0 swings Naruto (like the slingshot), echo 1 uppercuts the enemy at the launch spot, then poofs. */
+  airLaunch(v: FighterView, x: number, y: number): void {
+    const f = v.fighter;
+    this.slingshot(v, x, y);
+    const e = (this.echoes.get(f.id) ?? [])[1];
+    const t = f.stateTime;
+    if (!e || f.charge > 1 || t > 0.3) return;
+    const level = formLevel(f);
+    const fade = Math.min(1, (0.3 - t) / 0.12);
+    const frame = t < 0.1 ? BF.CROUCH : BF.UPPER;
+    this.pose(e, v.texFor(level), frame, -1.2);
+    e.root.setVisible(true).setPosition(f.anchorX - f.facing * 10, f.anchorY).setScale(f.facing, 1).setAlpha(0.8 * fade);
+    if (t > 0.18) for (let i = 0; i < 6; i++) {
+      const k = (t - 0.18) / 0.12, s = i % 2 ? -1 : 1;
+      this.front.fillStyle(0xe8eff7, 0.5 * (1 - k)).fillRect(Math.round(e.root.x + s * (4 + i * 2 * k)), Math.round(e.root.y - 6 - (i % 3) * 5 - k * 6), 3, 2);
+    }
+  }
+
   destroy(): void {
-    for (const echoes of this.echoes.values()) for (const e of echoes) e.root.destroy();
+    for (const echoes
+ of this.echoes.values()) for (const e of echoes) e.root.destroy();
     this.echoes.clear();
     this.blinks = [];
   }

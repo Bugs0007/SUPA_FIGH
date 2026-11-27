@@ -1,8 +1,9 @@
-import { BLOCK, LAST_HIT_CREDIT } from './constants';
+import { BLOCK, LAST_HIT_CREDIT, UNDERDOG } from './constants';
 import { heroAttackLabel, heroDef, cloneDamageScale } from './data/heroes';
 import type { HitKind } from './events';
 import type { Fighter } from './fighter';
-import { absorbForm, dismissClone, superGuard } from './hero';
+import { absorbForm, dismissClone, superGuard, tryUiDodge } from './hero';
+
 import { knockOutPokemon, recallPokemon, trainerProtected } from './pokemon';
 import type { World } from './world';
 
@@ -21,6 +22,8 @@ export interface Hit {
   y?: number;
   /** hits even during roll i-frames */
   ignoreInvuln?: boolean;
+  /** also hits a fighter in the middle of an ultimate (only the ult-vs-ult blast) */
+  breakSuperGuard?: boolean;
 }
 
 export interface DamageInput {
@@ -53,6 +56,29 @@ export function teamKey(f: { id: number; team: number }): number {
 export function sameTeam(a: { id: number; team: number }, b: { id: number; team: number }): boolean {
   return teamKey(a) === teamKey(b);
 }
+
+/**
+ * Outnumbered rule (3 heroes against 1): the lone fighter (or the smaller team) hits `deal` and takes `take` times more
+ * per extra enemy in the biggest rival team. Teams of the same size, and every free-for-all, get 1.
+ * Counts living real fighters (shadow clones and fallen fighters do not count); the handicap fades as the big team shrinks.
+ */
+export function underdogMul(w: World, f: Fighter, kind: 'deal' | 'take'): number {
+  const mine = f.master >= 0 ? w.fighters[f.master] : f;
+  if (!mine || (!UNDERDOG.on)) return 1;
+  const sizes = new Map<number, number>();
+  for (const o of w.fighters) {
+    if (!o.alive || o.gone || o.master >= 0) continue;
+    const k = teamKey(o);
+    sizes.set(k, (sizes.get(k) ?? 0) + 1);
+  }
+  const own = sizes.get(teamKey(mine)) ?? 1;
+  let rival = 0;
+  for (const [k, n] of sizes) if (k !== teamKey(mine)) rival = Math.max(rival, n);
+  const extra = Math.max(0, rival - own);
+  if (extra === 0) return 1;
+  return kind === 'deal' ? 1 + UNDERDOG.deal * extra : 1 + UNDERDOG.take * extra;
+}
+
 
 // ------------------------------------------------------------------ blocking (hold BLOCK, BLOCK in constants.ts)
 
@@ -92,7 +118,9 @@ function fromFront(v: Fighter, hit: Hit, srcX: number | undefined): boolean {
 function guardHit(w: World, v: Fighter, hit: Hit, dmg: number, striker: Fighter | undefined): boolean {
   const hx = hit.x ?? v.x + v.facing * (v.w / 2);
   const hy = hit.y ?? v.y - v.h / 2;
-  if (v.parryT > 0) {
+  // a perfect block is luck too: only BLOCK.parryChance of guards raised in the window parry (the rest block)
+  if (v.parryT > 0 && w.rng.chance(BLOCK.parryChance)) {
+
     v.vx += hit.kbX * BLOCK.pushback * v.knockMul;
     const melee = hit.kind === 'melee' || hit.kind === 'kick';
     if (melee && striker && striker !== v && striker.alive && !superGuard(striker) && Math.abs(striker.x - v.x) <= BLOCK.parryRange) {
@@ -139,7 +167,7 @@ export function applyHit(w: World, v: Fighter, hit: Hit): boolean {
   blockedLast = false;
   if (v.gone || v.trainer && trainerProtected(w, v) || v.pokemon && (!v.alive || hit.attacker === v.master)) return false;
   // Supers cannot be cancelled by damage, stun, knockback, or burning (even ignoreInvuln hits).
-  if (superGuard(v)) return false;
+  if (superGuard(v) && !hit.breakSuperGuard) return false;
   // who the hit physically comes from (a shadow clone, not the master it is credited to): blocking / parries
   const striker = hit.attacker >= 0 ? w.fighters[hit.attacker] : undefined;
   // a shadow clone's hits (and kills) count for its master
@@ -187,11 +215,16 @@ export function applyHit(w: World, v: Fighter, hit: Hit): boolean {
   if (v.invuln > 0 && !hit.ignoreInvuln) return false;
   const attacker = hit.attacker >= 0 ? w.fighters[hit.attacker] : undefined;
   if (attacker && attacker !== v && !w.settings.friendlyFire && sameTeam(attacker, v)) return false;
+  if (attacker && attacker !== v && tryUiDodge(w, v, attacker, hit.kind)) return false;
 
   // Credit partner hits to Ash for scoring, but scale only attacks Ash performs himself.
   let dmg = striker?.trainer && TRAINER_ATTACKS.includes(hit.kind)
     ? computeDamage({ base: hit.damage, mult: TRAINER_DAMAGE_SCALE }) : Math.max(0, hit.damage);
   if (w.mods.has('glassJaw') && hit.kind !== 'drain') dmg *= 3;
+  // an outnumbered team hits harder and takes less (only when the teams differ in size: never in a free-for-all)
+  if (attacker && attacker !== v && (hit.kind === 'melee' || hit.kind === 'kick' || hit.kind === 'bullet' || hit.kind === 'explosion')) {
+    dmg = dmg * underdogMul(w, attacker, 'deal') / underdogMul(w, v, 'take');
+  }
   // Clone restrictions apply at the damage boundary too, including stale/restored guard state.
   if(v.master>=0&&!v.pokemon){
     v.parryT=0;v.blockStun=0;
@@ -235,7 +268,9 @@ export function applyHit(w: World, v: Fighter, hit: Hit): boolean {
     kind: hit.kind,
     weapon: hit.weapon,
     corpse: false,
+    kb: Math.round(Math.hypot(hit.kbX, hit.kbY)),
   });
+
 
   if (v.hp <= 0) {
     killFighter(w, v, hit);

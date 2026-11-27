@@ -2,10 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { FORM_HP, HEROES, JET_BAZOOKA, REFLECT } from '../../src/sim/data/heroes';
 import { SLOT } from '../../src/sim/data/weapons';
 import type { Fighter } from '../../src/sim/fighter';
-import { reflects, transform } from '../../src/sim/hero';
+import { reflects, transform as bankForm, revealForm } from '../../src/sim/hero';
 import type { Intent } from '../../src/sim/intent';
 import { World } from '../../src/sim/world';
 import { FLAT, intent, spec } from './helpers';
+
+/** an orb, and the form shown at once (in a match orbs only bank a form until the ultimate fires; these tests are about the form,
+    so the first form also comes with a charged ultimate, as orbs used to give) */
+const transform = (...a: Parameters<typeof bankForm>): number => { const first = a[1].power !== 'hero'; const l = bankForm(...a); revealForm(...a); if (first) a[1].specialCd = 0; return l; };
 
 const FLOOR = 144;
 
@@ -42,15 +46,18 @@ function shootAtLuffy(level: number): { w: World; a: Fighter; b: Fighter } {
 }
 
 describe('Gear Fifth: the guard throws projectiles back', () => {
-  it('only Gear Fourth and Fifth (and only while guarding) reflect', () => {
+  it('every gear reflects while guarding; the base form only in the first moments of the guard (and never when not guarding)', () => {
     for (let lvl = 0; lvl <= 4; lvl++) {
       const w = duel(lvl);
       const a = w.fighters[0];
       step(w, 30, { block: true });
       expect(a.state).toBe('block');
-      expect(reflects(a), 'level ' + lvl).toBe(lvl >= 3);
+      expect(reflects(a), 'level ' + lvl).toBe(lvl >= 1); // (a base-form guard held for half a second is stale)
     }
-    for (const lvl of [3, 4]) expect(reflects(duel(lvl).fighters[0])).toBe(false); // not guarding
+    const fresh = duel(0);
+    step(fresh, 6, { block: true });
+    expect(reflects(fresh.fighters[0])).toBe(true); // (a fresh base-form guard bounces)
+    for (const lvl of [0, 1, 3, 4]) expect(reflects(duel(lvl).fighters[0])).toBe(false); // not guarding
   });
 
   it('a shot is flung back at the shooter: same speed, 10% of the damage, credited to Luffy', () => {
@@ -96,8 +103,8 @@ describe('Gear Fifth: the guard throws projectiles back', () => {
     expect(b.hp).toBeGreaterThan(b.maxHp - 6);
   });
 
-  it('lower gears just block it like anyone else', () => {
-    const { w, a, b } = shootAtLuffy(2);
+  it('a base-form guard held up long before the shot arrives just blocks it like anyone else', () => {
+    const { w, a, b } = shootAtLuffy(0);
     for (let t = 0; t < 80; t++) w.step([intent({ block: true }), intent()]);
     expect(b.hp).toBe(b.maxHp);
     expect(a.hp).toBeLessThanOrEqual(a.maxHp);
@@ -140,8 +147,10 @@ describe('Luffy: Jet Bazooka is a base-form move', () => {
     expect(b.hp).toBeLessThan(hp - 25);
   });
 
-  it('only the two top gears reflect', () => {
+  it('every gear reflects, the lower ones keep more of the shot', () => {
     const reflecting = HEROES.luffy.forms.filter((f) => f.reflects);
-    expect(reflecting.map((f) => f.name)).toEqual(['GEAR FOURTH', 'GEAR FIFTH']);
+    expect(reflecting.map((f) => f.name)).toEqual(['GEAR SECOND', 'GEAR THIRD', 'GEAR FOURTH', 'GEAR FIFTH']);
+    expect(HEROES.luffy.forms[0].reflectDamage).toBeGreaterThan(HEROES.luffy.forms[2].reflectDamage!);
   });
+
 });

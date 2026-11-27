@@ -1,12 +1,17 @@
 // Supers hit an AREA, not one fighter (user report: Sasuke's ult on a gang of Naruto's shadow clones took out only one).
 import { describe, expect, it } from 'vitest';
-import { HEROES, ULT_WINDUP, SUPER_AREA, superFistFor, superBombDamage } from '../../src/sim/data/heroes';
+import { HEROES, LUFFY_ULT, ULT_WINDUP, SUPER_AREA, superFistFor, superBombDamage } from '../../src/sim/data/heroes';
 import type { SimEvent } from '../../src/sim/events';
+import { underdogMul } from '../../src/sim/combat';
 import { areaFrac, COVER, explode } from '../../src/sim/explosion';
-import { superBlast, summonClones, transform } from '../../src/sim/hero';
+import { superBlast, summonClones, transform as bankForm, revealForm } from '../../src/sim/hero';
 import { TK } from '../../src/sim/map/tiles';
 import { World } from '../../src/sim/world';
 import { FLAT, intent, run } from './helpers';
+
+/** an orb, and the form shown at once (in a match orbs only bank a form until the ultimate fires; these tests are about the form,
+    so the first form also comes with a charged ultimate, as orbs used to give) */
+const transform = (...a: Parameters<typeof bankForm>): number => { const first = a[1].power !== 'hero'; const l = bankForm(...a); revealForm(...a); if (first) a[1].specialCd = 0; return l; };
 
 type Other = { x: number; y?: number; team?: number; hero?: string };
 
@@ -33,6 +38,9 @@ function arena(hero: string, level: number, others: Other[], team = 0, friendlyF
   w.events.length = 0;
   return w;
 }
+
+// (these tests are about the area of the fist, not the jump of its telegraph: Luffy stays on the ground)
+LUFFY_ULT.riseVy = 0;
 
 /** Fire the super (both ability buttons) and add up the super damage each fighter took. */
 function fire(w: World, ticks = 150): { dmg: Map<number, number>; events: SimEvent[] } {
@@ -240,9 +248,10 @@ describe("Luffy's giant fist", () => {
   it('the shockwave never hits someone twice, nor a teammate', () => {
     const s = superFistFor('luffy', 1)!;
     const tip = 70 + 2 + 5 + s.range;
-    const w = arena('luffy', 1, [{ x: tip - 4, team: 2 }, { x: tip + 18, team: 1 }], 1);
+    const w = arena('luffy', 1, [{ x: tip - 14, team: 2 }, { x: tip + 8, team: 1 }], 1);
     const { dmg } = fire(w, 60);
-    expect(dmg.get(1)).toBeCloseTo(core('luffy', 1), 1);
+    // (the lone enemy takes the underdog share: two fighters against one)
+    expect(dmg.get(1)).toBeCloseTo(core('luffy', 1) / underdogMul(w, w.fighters[1], 'take'), 1);
     expect(dmg.get(2) ?? 0).toBe(0);
   });
 });

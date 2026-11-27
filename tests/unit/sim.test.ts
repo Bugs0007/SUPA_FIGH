@@ -168,6 +168,7 @@ describe('match', () => {
     const m = new Match({
       mapId: 'test',
       mode: 'brawl',
+      countdown: false,
       fighters: [spec('A'), spec('B')],
       roundsToWin: 3,
       friendlyFire: false,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HEROES } from '../../src/sim/data/heroes';
+import { HEROES, ORB_CLASH } from '../../src/sim/data/heroes';
 import type { SimEvent } from '../../src/sim/events';
 import type { Fighter } from '../../src/sim/fighter';
 import { dashDir, rasenganPoint } from '../../src/sim/hero';
@@ -192,7 +192,7 @@ describe('Rasengan / Chidori clash', () => {
   function clash(heroes: [string, string], swap = false, gap = 180) {
     const at: [number, number, 1 | -1][] = [[120, FLOOR, 1], [120 + gap, FLOOR, -1]];
     const w = swap ? arena([heroes[1], heroes[0]], [at[1], at[0]]) : arena(heroes, at);
-    const ev = steps(w, 50, [{ ability: true }, { ability: true }]);
+    const ev = steps(w, 120, [{ ability: true }, { ability: true }], () => w.fighters.slice(0, 2).some((f) => f.hp < f.maxHp));
     return { w, ev, clashes: ev.filter((e) => e.t === 'clash') };
   }
 
@@ -230,29 +230,57 @@ describe('Rasengan / Chidori clash', () => {
     expect(results[0]).toEqual(results[1]);
   });
 
-  it('Naruto vs Sasuke right after the clash: both blown apart, with only Naruto dazed for 1 s', () => {
+  it('Naruto vs Sasuke: the blast goes off at once (no freeze) and both are thrown far back with a short knockdown', () => {
     const w = arena(['naruto', 'sasuke'], [[120, FLOOR, 1], [300, FLOOR, -1]]);
     const [n, s] = w.fighters;
-    steps(w, 50, [{ ability: true }, { ability: true }], () => n.hp < n.maxHp);
-    expect(n.state).toBe('flinch');
-    expect(n.flinchTime).toBe(S.stun);
-    expect(s.state).not.toBe('flinch');
+    const ev: SimEvent[] = [];
+    let clashTick = -1;
+    for (let t = 0; t < 120 && n.hp === n.maxHp; t++) {
+      ev.push(...steps(w, 1, [{ ability: true }, { ability: true }]));
+      if (clashTick < 0 && ev.some((e) => e.t === 'clash')) clashTick = t;
+    }
+    // the clash and its blast come together, and the hit lands on the same tick
+    expect(clashTick).toBeGreaterThan(0);
+    expect(ev.filter((e) => e.t === 'clashBlast')).toHaveLength(1);
+    expect(n.hp).toBeLessThan(n.maxHp);
+    expect(s.hp).toBeLessThan(s.maxHp);
     for (const f of [n, s]) {
-      // the stronger knockback (Rasengan's) and its lift, for both
-      expect(Math.abs(f.vx)).toBeCloseTo(N.knockX, 6);
-      expect(f.vy).toBeCloseTo(N.knockY, 6);
+      expect(Math.abs(f.vx)).toBeGreaterThanOrEqual(ORB_CLASH.knock);
+      expect(f.vy).toBeLessThanOrEqual(ORB_CLASH.lift);
+      expect(f.state === 'flinch' || f.state === 'knockdown').toBe(true);
     }
     expect(n.vx).toBeLessThan(0);
     expect(s.vx).toBeGreaterThan(0);
-    // they actually fly apart (the daze does not cancel the flight), then stand there dazed until the stun is over
     const gap0 = s.x - n.x;
     steps(w, 20, []);
-    expect(s.x - n.x).toBeGreaterThan(gap0 + 40);
-    expect(n.state).toBe('flinch');
-    expect(s.state).not.toBe('flinch');
-    steps(w, Math.round(S.stun * 60) - 18, []);
-    expect(n.state).not.toBe('flinch');
-    expect(s.state).not.toBe('flinch');
+    expect(s.x - n.x).toBeGreaterThan(gap0 + 60);
+  });
+
+  it('a Naruto shadow clone clashing with Chidori: only the clone is thrown, Sasuke is not', () => {
+    const w = arena(['naruto', 'sasuke'], [[120, FLOOR, 1], [300, FLOOR, -1]]);
+    const [n, s] = w.fighters;
+    // a clone (a real fighter slot reserved after the players) takes Naruto's place in the clash
+    const c = w.fighters.find((f) => f.master === n.id)!;
+    expect(c).toBeDefined();
+    w.spawnClone(c, n, 120, FLOOR, 500, 500, 1);
+    c.vx = c.vy = c.invuln = 0;
+    n.x = n.px = 20;
+    const ins = w.fighters.map(() => ({} as Partial<Intent>));
+    ins[s.id] = { ability: true };
+    ins[c.id] = { ability: true };
+    const hp = s.hp;
+    const ev: SimEvent[] = [];
+    for (let t = 0; t < 100 && !ev.some((e) => e.t === 'clashBlast'); t++) {
+      w.step(w.fighters.map((_, i) => intent(ins[i])));
+      ev.push(...w.events);
+      w.events.length = 0;
+    }
+    expect(ev.some((e) => e.t === 'clashBlast')).toBe(true);
+    expect(c.hp).toBeLessThan(c.maxHp);
+    expect(c.vx).toBeLessThan(-ORB_CLASH.cloneKnock + 1);
+    expect(s.hp).toBe(hp);
+    expect(s.state === 'flinch' || s.state === 'knockdown').toBe(false);
+    expect(Math.abs(s.vx)).toBeLessThan(ORB_CLASH.cloneKnock * 0.5);
   });
 
   it('equal fighters get the same outcome (Naruto vs Naruto: both knocked down; Sasuke vs Sasuke: both dazed)', () => {
@@ -265,7 +293,7 @@ describe('Rasengan / Chidori clash', () => {
         expect(clashes, hero).toHaveLength(1);
         expect(a.hp, hero).toBeCloseTo(a.maxHp - d.damage, 6);
         expect(b.hp, hero).toBeCloseTo(b.maxHp - d.damage, 6);
-        expect(a.state).toBe(hero === 'naruto' ? 'knockdown' : 'flinch');
+        expect(a.state).toBe('knockdown');
         expect(b.state).toBe(a.state);
         expect(a.flinchTime).toBe(b.flinchTime);
         expect(a.vx).toBeCloseTo(-b.vx, 6);
@@ -280,7 +308,7 @@ describe('Rasengan / Chidori clash', () => {
     // Naruto's windup is shorter than Sasuke's: he dashes into Sasuke's forming Chidori
     const w = arena(['naruto', 'sasuke'], [[150, FLOOR, 1], [215, FLOOR, -1]]);
     const [n, s] = w.fighters;
-    const ev = steps(w, 40, [{ ability: true }, { ability: true }]);
+    const ev = steps(w, 120, [{ ability: true }, { ability: true }], () => n.hp < n.maxHp);
     const c = ev.find((e) => e.t === 'clash');
     expect(c).toBeDefined();
     expect(n.hp).toBeCloseTo(n.maxHp - (N.damage + S.damage) / 2, 6);

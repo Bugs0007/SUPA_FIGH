@@ -90,6 +90,13 @@ export class CameraDirector {
     this.trauma = Math.min(1, this.trauma + v * this.shakeScale);
   }
 
+  /** a short push-in on a point (power-up transformations): zoom bump + lean, eased in and out */
+  private push: { x: number; y: number; amount: number; t: number; dur: number } | null = null;
+
+  pushIn(x: number, y: number, amount: number, duration: number): void {
+    this.push = { x, y, amount, t: 0, dur: duration };
+  }
+
   /** Frame a forming avatar when it fits alongside the fighters. */
   revealAvatar(fid: number, scale: number, duration: number): void {
     this.avatarReveals.set(fid, { scale, remaining: duration });
@@ -172,8 +179,21 @@ export class CameraDirector {
       }
     }
 
+    if (this.push) {
+      const p = this.push;
+      p.t += dt;
+      if (p.t >= p.dur) this.push = null;
+      else if (!this.manual && !focus) {
+        const e = Math.min(1, p.t / (p.dur * 0.6), (p.dur - p.t) / (p.dur * 0.25));
+        tz *= 1 + p.amount * e;
+        tx += (p.x - tx) * 0.3 * e;
+        ty += (p.y - ty) * 0.3 * e;
+      }
+    }
+
     if (this.manual) {
       tx = this.manual.x;
+
       ty = this.manual.y;
       tz = this.manual.z;
     } else if (focus) {

@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { HEROES, STAMINA } from '../../src/sim/data/heroes';
-import { canTakeOff, flightStamina, holdFlies, transform } from '../../src/sim/hero';
+import { canTakeOff, flightStamina, holdFlies, transform as bankForm, revealForm } from '../../src/sim/hero';
 import type { Intent } from '../../src/sim/intent';
 import { World } from '../../src/sim/world';
 import { FLAT, intent, spec } from './helpers';
+
+/** an orb, and the form shown at once (in a match orbs only bank a form until the ultimate fires; these tests are about the form,
+    so the first form also comes with a charged ultimate, as orbs used to give) */
+const transform = (...a: Parameters<typeof bankForm>): number => { const first = a[1].power !== 'hero'; const l = bankForm(...a); revealForm(...a); if (first) a[1].specialCd = 0; return l; };
 
 const FLOOR = 144;
 const ST = HEROES.luffy.forms[2].stamina!;

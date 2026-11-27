@@ -1,6 +1,7 @@
 import {expect,it} from 'vitest';
 import {HEROES} from '../../src/sim/data/heroes';
 import {gatlingHit,summonClones} from '../../src/sim/hero';
+import {UNDERDOG} from '../../src/sim/constants';
 import {World} from '../../src/sim/world';
 import {FLAT,spec} from './helpers';
 function setup(){
@@ -23,6 +24,7 @@ it('one opponent and its clones retain full single-opponent damage',()=>{
 });
 it('teammates of an opponent count as one opposing team',()=>{
  const w=setup(),[f,n,e]=w.fighters,g=HEROES.luffy.second.gatling!;n.team=e.team=2;
- gatlingHit(w,f,g,false);
+ const was=UNDERDOG.on;UNDERDOG.on=false; // 1 v 2 teams would trigger the outnumbered damage rule
+ try{gatlingHit(w,f,g,false);}finally{UNDERDOG.on=was;}
  expect(n.maxHp-n.hp).toBeCloseTo(g.damage);expect(e.maxHp-e.hp).toBeCloseTo(g.damage);
 });

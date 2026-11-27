@@ -1,4 +1,5 @@
 import type { HeroDefinition } from './heroes';
+import { ULT_WINDUP } from '../constants';
 
 export const VEGETA: HeroDefinition = {
   id: 'vegeta',
@@ -18,7 +19,7 @@ export const VEGETA: HeroDefinition = {
   super: {
     kind: 'beam', names: ['GALICK GUN', 'FINAL FLASH', 'GOD FINAL FLASH', 'FINAL FLASH EVOLUTION'],
     desc: 'BRACE, GATHER KI, THEN SWEEP THE AIM LINE WITH ONE HEAVY BEAM.', cooldown: 13,
-    beam: { minCharge: 0.95, maxCharge: 0.95, range: 295, grow: 0.24, hold: 0.4, width: [7, 9], widthPerLevel: 2, damage: [39, 43], damagePerLevel: 6, knock: [285, 320], breakTiles: true, crowdDamageByLevel: [1, 0.85, 0.82, 0.79, 0.76] },
+    beam: { minCharge: ULT_WINDUP, maxCharge: ULT_WINDUP, range: 295, grow: 0.24, hold: 0.4, width: [7, 9], widthPerLevel: 2, damage: [39, 43], damagePerLevel: 6, knock: [285, 320], breakTiles: true, crowdDamageByLevel: [1, 0.85, 0.82, 0.79, 0.76] },
   },
   forms: [
     { name: 'SUPER SAIYAN', speedMul: 1.08, damageMul: 1.12, knockMul: 1.06, reach: 1 },

@@ -1,5 +1,4 @@
 import Phaser from 'phaser';
-import { Art } from '../art';
 import { textWidth } from '../art/font';
 import { hexToNum, P } from '../art/palette';
 import { VIEW_H, VIEW_W } from '../game/display';
@@ -10,25 +9,18 @@ import { hint, HintBar, panel, rowBar } from './kit';
 import { COOP, GUN_LADDER, JUGGERNAUT, KOTH_TARGET, MODE_NAMES } from '../sim/match';
 import { brawlPoints, brawlPointScale } from '../sim/data/brawl';
 import { MODIFIER_BY_ID } from '../sim/data/modifiers';
-import { FORM_HP, heroDef } from '../sim/data/heroes';
-import { POKE_BALL, POKEMON_TIMING, pokemonStage } from '../sim/data/pokemon';
-import { BOOST_COLORS, formFx } from '../art/heroArt';
-import { weaponDef } from '../sim/data/weapons';
-import { activeWeapon } from '../sim/fighter';
-import { formLayers, formName, transformed } from '../sim/hero';
+import { heroDef } from '../sim/data/heroes';
 import { audio } from '../audio/AudioManager';
 import { padMenu } from '../input/gamepad';
 import { menu } from '../input/menu';
-import { isHumanInput, type MatchScene } from './MatchScene';
+import type { MatchScene } from './MatchScene';
+import { PlayerPanels } from '../render/PlayerPanels';
 import { MatchIntro } from '../render/MatchIntro';
 
 interface FeedLine {
   objs: Phaser.GameObjects.BitmapText[];
   life: number;
 }
-
-/** player panel width (fits an 8-letter name next to the hero ability label) */
-const PANEL_W = 124;
 
 const PAUSE_ITEMS = [
   { label: 'RESUME', action: 'resume' },
@@ -110,10 +102,7 @@ export class HudScene extends Phaser.Scene {
   private roundText!: Phaser.GameObjects.BitmapText;
   private scoreTexts: Phaser.GameObjects.BitmapText[] = [];
   private dmScores: Phaser.GameObjects.BitmapText[] = [];
-  private panelTexts: Phaser.GameObjects.BitmapText[][] = [];
-  /** per panel: 5 slot icons */
-  private panelIcons: Phaser.GameObjects.Image[][] = [];
-  private panelCounts: Phaser.GameObjects.BitmapText[][] = [];
+  private panels!: PlayerPanels;
   private arrows: Phaser.GameObjects.Image[] = [];
   private pauseText!: Phaser.GameObjects.BitmapText;
   private pauseSub!: Phaser.GameObjects.BitmapText;
@@ -139,9 +128,6 @@ export class HudScene extends Phaser.Scene {
     this.feed = [];
     this.scoreTexts = [];
     this.dmScores = [];
-    this.panelTexts = [];
-    this.panelIcons = [];
-    this.panelCounts = [];
     this.arrows = [];
     this.awardObjs = [];
     this.card = null;
@@ -182,46 +168,9 @@ export class HudScene extends Phaser.Scene {
     this.replayText = this.add.bitmapText(24, 7, 'pxo', 'INSTANT REPLAY').setDepth(30).setVisible(false);
     this.replaySub = this.add.bitmapText(VIEW_W - 8, VIEW_H - 14, 'sm', 'ANY BUTTON: SKIP').setOrigin(1, 0).setDepth(30).setVisible(false).setTint(0xc3c9dc);
 
-    const humans = this.ms.players.map((p, i) => ({ p, i })).filter(({ p }) => isHumanInput(p.input));
-    humans.forEach(() => {
-      this.panelTexts.push([
-        this.add.bitmapText(0, 0, 'pxo', ''),
-        this.add.bitmapText(0, 0, 'smo', ''),
-        this.add.bitmapText(0, 0, 'smo', ''),
-        this.add.bitmapText(0, 0, 'smo', ''),
-        this.add.bitmapText(0, 0, 'smo', '').setOrigin(1, 0),
-        // ability chips: A (ability 1), K (ability 2), S (super)
-        this.add.bitmapText(0, 0, 'smo', 'A').setOrigin(0.5, 0),
-        this.add.bitmapText(0, 0, 'smo', 'K').setOrigin(0.5, 0),
-        this.add.bitmapText(0, 0, 'smo', 'S').setOrigin(0.5, 0),
-      ]);
-      this.panelIcons.push(Array.from({ length: 12 }, () => this.add.image(0, 0, 'weapons').setVisible(false)));
-      this.panelCounts.push(Array.from({ length: 12 }, () => this.add.bitmapText(0, 0, 'smo', '').setOrigin(1, 1).setDepth(2)));
-    });
+    this.panels = new PlayerPanels(this, this.ms);
     this.roundBanner(1);
     this.intro = new MatchIntro(this, this.ms);
-  }
-
-  /** per panel alpha this frame */
-  private panelAlpha: number[] = [];
-
-  /** Is any visible fighter (body or ghost) on screen inside this HUD rect? */
-  private panelBlocked(x: number, y: number, w: number, h: number): boolean {
-    const cam = this.ms.cameras.main;
-    const v = cam.worldView;
-    const sx = (wx: number) => ((wx - v.x) / v.width) * VIEW_W;
-    const sy = (wy: number) => ((wy - v.y) / v.height) * VIEW_H;
-    for (const f of this.ms.match.world.fighters) {
-      if (f.gone) continue;
-      const fx = f.alive || !f.ghost ? f.x : f.gx;
-      const fy = f.alive || !f.ghost ? f.y : f.gy + 12;
-      const l = sx(fx - 6);
-      const r = sx(fx + 6);
-      const t = sy(fy - 24);
-      const b = sy(fy);
-      if (r > x && l < x + w && b > y && t < y + h) return true;
-    }
-    return false;
   }
 
   private applyZoom(k: number): void {
@@ -368,7 +317,8 @@ export class HudScene extends Phaser.Scene {
       else if (e.t === 'overtime') this.showBanner('OVERTIME', 'NEXT KILL WINS', 0xf8c840, 2);
       else if (e.t === 'roundEnd') {
         const tn = this.teamName(e.winnerTeam);
-        this.showBanner(e.winnerTeam === null ? 'DRAW!' : tn.name + ' WINS', e.winnerTeam === null ? 'TIED PLACEMENT POINTS AWARDED' : `THE ROUND / +${brawlPoints(ms.match.teamCount,1)} PTS`, tn.color, 2.4);
+        this.showBanner(e.winnerTeam === null ? 'DRAW' : tn.name + ' WINS', e.winnerTeam === null ? (ms.match.teamCount <= 2 ? 'BOTH DOWN / NO POINTS' : 'TIED PLACES SHARE THE POINTS') : `THE ROUND / +${brawlPoints(ms.match.teamCount,1)} PTS`, tn.color, 2.4);
+
       } else if (e.t === 'matchEnd') {
         const tn = this.teamName(e.winnerTeam);
         this.showBanner(tn.name + ' WINS!', ms.match.cfg.mode==='brawl'?`${ms.match.scores.get(e.winnerTeam)??0} POINTS / CHAMPION`:'BRAWLKAI CHAMPION', tn.color, 2.5);
@@ -380,7 +330,9 @@ export class HudScene extends Phaser.Scene {
     }
     ms.matchEvents.length = 0;
 
+
     // ---- chaos card & label
+
     if (this.card) {
       this.cardTime -= dt;
       if (this.cardTime <= 0) {
@@ -463,164 +415,8 @@ export class HudScene extends Phaser.Scene {
       fy += 9;
     }
 
-    // ---- player panels: name + hero ability, HP, active weapon + ammo, 5 inventory slots
-    const humans = ms.players.map((p, i) => ({ p, i })).filter(({ p }) => isHumanInput(p.input));
-    humans.forEach(({ p, i }, n) => {
-      const f = w.fighters[i];
-      const [nameT, weapT, ammoT, powT, abilT] = this.panelTexts[n];
-      const right = n % 2 === 1;
-      const inner = n >= 2; // players 3/4 sit next to players 1/2
-      const PW = PANEL_W;
-      const px = right ? VIEW_W - PW - 6 - (inner ? PW + 6 : 0) : 8 + (inner ? PW + 6 : 0);
-      const panelHeight = f.trainer ? 64 : 57;
-      const py = VIEW_H - panelHeight;
-      // a fighter behind the panel (camera at the map's bottom edge): fade it so nobody is hidden
-      const a = this.panelBlocked(px - 3, py - 3 - (f.alive && f.power ? 12 : 0), PW, 56) ? 0.3 : 1;
-      this.panelAlpha[n] = a;
-      g.fillStyle(hexToNum(P.ink), 0.78 * a).fillRect(px - 3, py - 3, PW, panelHeight - 1);
-      g.fillStyle(0x9bbde8, 0.25 * a).fillRect(px - 3, py - 3, PW, 1);
-      g.fillStyle(0x000000, 0.3 * a).fillRect(px - 1, py + 52, PW - 2, 2);
-      g.lineStyle(1, p.color, a).strokeRect(px - 3.5, py - 3.5, PW + 1, panelHeight);
-      for (const t of this.panelTexts[n]) t.setAlpha(a);
-      for (const t of this.panelCounts[n]) t.setAlpha(a);
-      nameT.setText(p.label).setTint(p.color).setPosition(px, py);
-      const barW0 = PW - 7;
-      // hero abilities: three chips A / K / S (ability 1, ability 2 on the kick key, super = both).
-      // Each fills as its cooldown recovers (Naruto's K chip waits until his clones are gone).
-      const hero = f.alive ? heroDef(f.hero) : null;
-      const chipTexts = [this.panelTexts[n][5], this.panelTexts[n][6], this.panelTexts[n][7]];
-      abilT.setVisible(false);
-      if (hero) {
-        const sup = transformed(f);
-        const chips: { frac: number; on: boolean; col: number }[] = [
-          { frac: 1 - Math.max(0, f.baseCd) / hero.base.cooldown, on: f.baseCd <= 0, col: hexToNum(P.orange) },
-          // Shadow clones out: the chip stays lit (hold to dismiss) and the cooldown waits.
-          f.cloneCount > 0
-            ? { frac: 1, on: true, col: 0xa8e0ff }
-            : { frac: 1 - Math.max(0, f.secondCd) / hero.second.cooldown, on: f.secondCd <= 0, col: hexToNum(P.yellow) },
-          { frac: sup ? 1 - Math.max(0, f.specialCd) / hero.super.cooldown : 0, on: sup && f.specialCd <= 0, col: hexToNum(P.red2) },
-        ];
-        if (f.trainer) {
-          const t = f.trainer, partner = w.fighters[t.active];
-          const ready = !!(partner?.alive && partner.pokemon?.species === t.species && partner.pokemon.move !== 'recall');
-          [t.shotCd, t.dashCd, t.ultimateCd].forEach((cd, i) => {
-            chips[i].frac = ready ? 1 - cd / [0.85, 1.2, 5.5][i] : 0;
-            chips[i].on = ready && cd <= 0;
-          });
-        }
-        const ch = hero.base.charges;
-        if (ch) {
-          // charged ability (Luffy's arm): the chip is split into one bar per charge; a spent one refills on its own
-          const avail = ch.max - f.baseUsed;
-          chips[0] = { frac: 0, on: avail > 0 && f.baseCd <= 0, col: hexToNum(P.orange) };
-        }
-        chips.forEach((c, k) => {
-          const cx = px + PW - 12 - (2 - k) * 13;
-          g.fillStyle(hexToNum(P.ink), a).fillRect(cx - 5, py - 1, 11, 10);
-          g.fillStyle(0x2a2438, a).fillRect(cx - 4, py, 9, 8);
-          if (k === 0 && ch) {
-            const avail = ch.max - f.baseUsed;
-            const segW = Math.floor(9 / ch.max);
-            for (let s = 0; s < ch.max; s++) {
-              const sf = s < avail ? 1 : s === avail ? 1 - Math.max(0, f.baseRecharge) / ch.recharge : 0;
-              const hgt = Math.round(8 * Math.max(0, Math.min(1, sf)));
-              g.fillStyle(c.col, a * (s < avail ? 1 : 0.55)).fillRect(cx - 4 + s * segW,py + 8 - hgt, segW - 1, hgt);
-            }
-          } else g.fillStyle(c.col, a * (c.on ? 1 : 0.55)).fillRect(cx - 4, py + 8 - Math.round(8 * Math.max(0, Math.min(1, c.frac))), 9, Math.round(8 * Math.max(0, Math.min(1, c.frac))));
-          if (c.on && Math.floor(this.time.now / 250) % 2 === 0 && k === 2) g.lineStyle(1, 0xffffff, a).strokeRect(cx - 4.5, py - 0.5, 10, 9);
-          chipTexts[k].setVisible(true).setPosition(cx, py + 1).setTint(c.on ? hexToNum(P.ink) : 0x8d95b0).setAlpha(a);
-        });
-      } else chipTexts.forEach((t) => t.setVisible(false));
-      // form health: one thin bar per transformation level, stacked above the HP bar (D61)
-      if (f.alive && f.power === 'hero') {
-        const col = hexToNum(formFx(f.hero, f.powerLevel).aura[0]);
-        const layers = formLayers(f);
-        for (let k = 0; k < layers; k++) {
-          const frac = Math.max(0, Math.min(1, (f.formHp - k * FORM_HP) / FORM_HP));
-          const ly = py + 10 + (3 - k) * 3; // the first layer sits right above the HP bar
-          g.fillStyle(0x3a3448, a).fillRect(px, ly, barW0, 2);
-          g.fillStyle(col, a).fillRect(px, ly, Math.round(barW0 * frac), 2);
-        }
-      }
-      // HP (full width) with boost timers underneath
-      const hpFrac = Math.max(0, f.hp) / f.maxHp;
-      const barW = PW - 7;
-      g.fillStyle(0x3a3448, a).fillRect(px, py + 22, barW, 4);
-      const hpCol = hpFrac > 0.6 ? P.green2 : hpFrac > 0.3 ? P.yellow : P.red2;
-      g.fillStyle(hexToNum(f.burn > 0 && Math.floor(this.time.now / 120) % 2 ? P.orange : hpCol), a).fillRect(px, py + 22, Math.round(barW * hpFrac), 4);
-      g.fillStyle(0xffffff, 0.32 * a).fillRect(px, py + 22, Math.round(barW * hpFrac), 1);
-      g.fillStyle(0x000000, 0.22 * a).fillRect(px, py + 25, Math.round(barW * hpFrac), 1);
-      if (f.alive && f.speedBoost > 0) g.fillStyle(hexToNum(P.yellow), a).fillRect(px, py + 26, Math.round(barW * Math.min(1, f.speedBoost / 10)), 1);
-      if (f.alive && f.strengthBoost > 0) g.fillStyle(hexToNum(P.red2), a).fillRect(px, py + 27, Math.round(barW * Math.min(1, f.strengthBoost / 12)), 1);
-      const def = activeWeapon(f);
-      const item = f.inv[f.active];
-      const ballSelected = f.trainer && item?.id === POKE_BALL;
-      const ghostText = f.ghost ? (f.ghostCd <= 0 ? 'GHOST: ATTACK = BOO!' : `GHOST: BOO IN ${Math.ceil(f.ghostCd)}`) : 'DEAD';
-      const trainer = f.trainer;
-      const member = trainer?.team.find(entry => entry.species === item?.pokemon);
-      const species = item?.pokemon ?? trainer?.species;
-      weapT.setText(f.alive ? ballSelected && species ? pokemonStage(species, member?.stage ?? trainer!.stage).name : def.name : ghostText)
-        .setPosition(px, py + 29).setTint(f.alive ? 0xffffff : f.ghost ? 0xb0e0ff : 0x888888);
-      const returningMove = trainer && w.fighters[trainer.active]?.pokemon?.move;
-      const returning = returningMove === 'recall' || returningMove === 'ko';
-      const ammo = ballSelected && trainer ? returning ? 'RETURNING'
-        : member && member.slot === trainer.active ? 'OUT' : (member?.cooldown ?? trainer.cooldown) > 0 ? 'KO ' + Math.ceil(member?.cooldown ?? trainer.cooldown) + 'S' : 'READY'
-        : item && (def.gun || def.throw) ? 'x' + item.ammo : item && def.gadget?.kind === 'jetpack' ? Math.ceil(item.ammo * 10) / 10 + 'S' : '';
-      ammoT.setText(f.alive ? ammo : '').setPosition(px + PW - 8 - ammoT.width, py + 29).setTint(item && def.gun && item.ammo <= 3 ? hexToNum(P.red2) : 0xfff4a0);
-      // transformation: form name + level pips + time left (above the panel)
-      if (f.alive && f.power) {
-        const isHero = f.power === 'hero';
-        const col = hexToNum((isHero ? formFx(f.hero, f.powerLevel).aura : BOOST_COLORS)[0]);
-        const lvlMax = heroDef(f.hero)?.forms.length ?? 0;
-        powT.setText(formName(f)).setPosition(px, py - 13).setTint(col).setVisible(true);
-        g.fillStyle(hexToNum(P.ink), 0.75 * a).fillRect(px - 3, py - 15, PW, 11);
-        if (isHero) for (let l = 0; l < lvlMax; l++) g.fillStyle(l < f.powerLevel ? col : 0x3a3448, a).fillRect(px + PW - 8 - (lvlMax - l) * 7, py - 12, 5, 5);
-        if (!isHero) g.fillStyle(col, a).fillRect(px - 3, py - 5, Math.round(PW * Math.max(0, f.powerTime / f.powerMax)), 1);
-      } else powT.setVisible(false);
-      this.panelIcons[n].forEach(icon => icon.setVisible(false));
-      this.panelCounts[n].forEach(count => count.setText(''));
-      const slots = f.trainer ? f.inv.flatMap((inv, index) => index === 0 || inv?.id === POKE_BALL ? [index] : []) : [0, 1, 2, 3, 4];
-      const pitch = f.trainer ? Math.min(20, Math.floor((PW - 7) / slots.length)) : 20;
-      const width = Math.min(18, pitch - 2);
-      slots.forEach((slot, cell) => {
-        const bx = px + cell * pitch, by = py + 38;
-        const inv = f.inv[slot];
-        const active = f.active === slot && f.alive;
-        g.fillStyle(active ? 0x4a4060 : 0x241e32, a).fillRect(bx, by, width, 12);
-        if (active) g.lineStyle(1, 0xffffff, a).strokeRect(bx - 0.5, by - 0.5, width + 1, 13);
-        const icon = this.panelIcons[n][cell], cnt = this.panelCounts[n][cell];
-        const wf = inv ? Art.weapon(inv.id) : undefined;
-        if (inv?.id === POKE_BALL && f.alive) {
-          const ink = a * (active ? 1 : 0.65), cx = bx + Math.floor(width / 2);
-          const partner = trainer?.team.find(entry => entry.species === inv.pokemon);
-          const out = partner && partner.slot === trainer?.active && !returning;
-          g.fillStyle(0x171324, ink).fillRect(cx - 4, by + 2, 8, 8).fillRect(cx - 5, by + 4, 10, 4);
-          g.fillStyle(0xd8464d, ink).fillRect(cx - 3, by + 3, 6, 2).fillRect(cx - 4, by + 5, 8, 1);
-          g.fillStyle(0xe2e1e8, ink).fillRect(cx - 4, by + 7, 8, 1).fillRect(cx - 3, by + 8, 6, 1);
-          g.fillStyle(0xfff7dd, ink).fillRect(cx - 1, by + 5, 2, 2);
-          if (out) g.fillStyle(0x81e1ac, ink).fillRect(bx + width - 2, by + 1, 2, 2);
-          if (partner) {
-            const stored = w.fighters[partner.slot];
-            const fraction = partner.cooldown > 0 ? 1 - partner.cooldown / POKEMON_TIMING.knockout
-              : stored?.hp > 0 ? stored.hp / stored.maxHp : 1;
-            g.fillStyle(partner.cooldown > 0 ? 0xc27678 : 0x81e1ac, ink).fillRect(bx + 1, by + 11, Math.round((width - 2) * fraction), 1);
-          }
-          if (active && trainer && trainer.attackHeld > 0) {
-            const progress = Math.min(1, trainer.attackHeld / POKEMON_TIMING.holdToRecall);
-            g.fillStyle(0xffa75a, ink).fillRect(bx + 1, by + 10, Math.ceil((width - 2) * progress), 1);
-          }
-          cnt.setText((inv.pokemon ?? trainer?.species ?? '').slice(0, 3).toUpperCase()).setOrigin(0.5, 1)
-            .setPosition(bx + width / 2, by + 20).setTint(partner?.cooldown ? 0xc27678 : active ? 0xffffff : 0x9caec7);
-        } else {
-          if (wf && f.alive) {
-            const k = Math.min(1, (width - 1) / wf.w, 11 / wf.h);
-            icon.setVisible(true).setTexture(wf.key, wf.frame).setScale(k).setPosition(bx + width / 2, by + 6).setAlpha((active ? 1 : 0.7) * a);
-          }
-          const idef = inv ? weaponDef(inv.id) : null;
-          cnt.setText(inv && f.alive && idef?.throw ? String(inv.ammo) : '').setOrigin(1, 1).setPosition(bx + width, by + 13);
-        }
-      });
-    });
+    // ---- player panels (shared with the trailer overlay)
+    this.panels.update(g);
 
     // ---- instant replay: letterbox + label
     if (ms.replay) {

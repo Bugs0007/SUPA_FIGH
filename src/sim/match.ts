@@ -42,7 +42,20 @@ export interface MatchConfig {
   heroPowers?: boolean;
   /** falling out of the map kills (default true); false = thrown back in with a small penalty (Co-op: enemy bots still fall to their death) */
   fallDeath?: boolean;
+  /** dead fighters rise as ghosts and haunt the living (Brawl only; default true) */
+  ghosts?: boolean;
+  /** brief slow-motion on huge hits, ult clash blasts and kills (default off here: the game, lobby and LAN server pass the setting) */
+  impactSlowmo?: boolean;
+  /** "3, 2, 1, FIGHT!" at the start of every round: the world is frozen meanwhile (default true) */
+  countdown?: boolean;
 }
+
+/** Seconds the world stays frozen at the start of a round (the HUD shows FIGHT! for FIGHT_FLASH more seconds). */
+export const ROUND_COUNTDOWN = 3;
+/** The last teams down within this many seconds of each other draw the round (an ultimate blast can double-KO). */
+export const DRAW_WINDOW = 0.25;
+
+export const FIGHT_FLASH = 0.6;
 
 export const MODE_NAMES: Record<GameMode, string> = {
   brawl: 'BRAWL',
@@ -57,15 +70,22 @@ export const MODE_NAMES: Record<GameMode, string> = {
 export const GUN_LADDER = ['pistol', 'uzi', 'revolver', 'shotgun', 'smg', 'rifle', 'flaregun', 'sniper', 'minigun', 'bazooka', 'grenade', 'knife'];
 export const KOTH_TARGET = 60;
 export const JUGGERNAUT = { hp: 400, knockMul: 0.35, target: 10 };
-export const COOP = { lives: 3, livesPerHuman: 1, respawn: 4, reviveTime: 1.5, reviveRange: 18, waveBreak: 4, victoryWave: 15, bossEvery: 5 };
+/** Impact slow-mo (cfg.impactSlowmo): what counts as a huge hit, how slow and how long (real seconds at that speed), and the gap between hit slow-mos in sim ticks. */
+export const IMPACT = { bigDamage: 28, bigKb: 650, bigKbDamage: 10, crashSpeed: 550, hitScale: 0.35, hitSeconds: 0.45, killScale: 0.25, killSeconds: 0.8, cooldown: 90 };
+export const COOP = { lives: 3,
+ livesPerHuman: 1, respawn: 4, reviveTime: 1.5, reviveRange: 18, waveBreak: 4, victoryWave: 15, bossEvery: 5 };
 
 export type MatchPhase = 'fight' | 'roundEnd' | 'matchEnd';
 
 export type MatchEvent =
   | { t: 'roundStart'; round: number }
+  | { t: 'countdown'; n: number }
+
   | { t: 'roundEnd'; winnerTeam: number | null; winners: number[] }
   | { t: 'matchEnd'; winnerTeam: number; winners: number[] }
   | { t: 'finalKill'; x: number; y: number }
+  /** impact slow-mo started (render only: vignette, push-in, sound) */
+  | { t: 'impactSlow'; kill: boolean; x: number; y: number }
   | { t: 'multiKill'; f: number; count: number }
   | { t: 'suddenDeath'; level: number }
   | { t: 'bounty'; f: number; by: number }
@@ -114,6 +134,10 @@ export class Match {
   round = 0;
   phase: MatchPhase = 'fight';
   phaseTime = 0;
+  /** Ticks left of the round-start countdown. While above 0 the whole sim is frozen (nothing steps). */
+  countdownTicks = 0;
+  /** Length of this round's countdown in ticks (0 = no countdown). */
+  countdownTotal = 0;
   /** Mode score per team key (Brawl championship placement points). */
   scores = new Map<number, number>();
   roundWinner: number | null = null;
@@ -127,6 +151,10 @@ export class Match {
   private cineScale = 1;
   private slowmoTicks = 0;
   private slowmoLen = 1;
+  /** speed the current slow-mo holds at (0.2 cinematic, IMPACT_SLOWMO for hits and kills) */
+  private slowmoScale = 0.2;
+  /** ticks until another big hit may start an impact slow-mo (kills ignore it) */
+  private impactCd = 0;
   private decideTimer = -1;
   private recentKills: { killer: number; tick: number }[] = [];
   /** deathmatch: fighter id -> tick to respawn at */
@@ -182,7 +210,7 @@ export class Match {
       weaponSpawnRate: this.cfg.mode === 'gungame' ? 0 : this.cfg.weaponSpawnRate,
       gravityScale: 1,
       modifiers: this.roundModifiers,
-      ghosts: this.cfg.mode === 'brawl',
+      ghosts: this.cfg.mode === 'brawl' && this.cfg.ghosts !== false,
       noPickups: this.cfg.mode === 'gungame',
       heroPowers: !!this.cfg.heroPowers && this.cfg.mode !== 'gungame',
       fallDeath: this.cfg.fallDeath !== false,
@@ -202,6 +230,16 @@ export class Match {
     this.roundModifiers = mods;
   }
 
+  /** Seconds left of the round-start countdown (0 when the fight is on). */
+  get countdown(): number {
+    return this.countdownTicks * DT;
+  }
+
+  /** Ticks since the round was set up, counting the frozen countdown ticks (the intro banner and HUD animate on it). */
+  get roundClock(): number {
+    return this.countdownTotal - this.countdownTicks + this.world.tick;
+  }
+
   startRound(): void {
     this.round++;
     this.pickModifiers();
@@ -212,6 +250,8 @@ export class Match {
     this.recording = this.cfg.mode === 'brawl' ? new RoundRecording(def, this.cfg.fighters, settings, seed, this.world.fighters.length) : null;
     this.phase = 'fight';
     this.phaseTime = 0;
+    this.countdownTotal = this.cfg.countdown === false ? 0 : Math.round(ROUND_COUNTDOWN / DT);
+    this.countdownTicks = this.countdownTotal;
     this.decideTimer = -1;
     this.roundWinner = null;
     this.recentKills.length = 0;
@@ -220,6 +260,7 @@ export class Match {
     this.overtime = false;
     this.initMode();
     this.events.push({ t: 'roundStart', round: this.round });
+    if (this.countdownTicks > 0) this.events.push({ t: 'countdown', n: ROUND_COUNTDOWN });
     if (this.cfg.chaos) this.events.push({ t: 'modifier', id: this.roundModifiers[this.roundModifiers.length - 1] });
   }
 
@@ -231,6 +272,8 @@ export class Match {
       round: this.round,
       phase: this.phase,
       phaseTime: this.phaseTime,
+      countdownTicks: this.countdownTicks,
+      countdownTotal: this.countdownTotal,
       scores: [...this.scores],
       roundPlacements: this.roundPlacements.map(p=>({...p})),
       brawlEliminated: [...this.brawlEliminated],
@@ -243,6 +286,8 @@ export class Match {
       cineScale: this.cineScale,
       slowmoTicks: this.slowmoTicks,
       slowmoLen: this.slowmoLen,
+      slowmoScale: this.slowmoScale,
+      impactCd: this.impactCd,
       decideTimer: this.decideTimer,
       recentKills: clonePlain(this.recentKills),
       respawnAt: [...this.respawnAt],
@@ -274,6 +319,8 @@ export class Match {
     this.lastRecording = null;
     this.phase = c.phase as MatchPhase;
     this.phaseTime = c.phaseTime;
+    this.countdownTicks = c.countdownTicks ?? 0;
+    this.countdownTotal = c.countdownTotal ?? 0;
     this.scores = new Map(c.scores);
     this.roundPlacements = c.roundPlacements.map(p=>({...p}));
     this.brawlEliminated = new Map(c.brawlEliminated);
@@ -286,6 +333,8 @@ export class Match {
     this.cineScale = c.cineScale;
     this.slowmoTicks = c.slowmoTicks;
     this.slowmoLen = c.slowmoLen;
+    this.slowmoScale = c.slowmoScale ?? 0.2;
+    this.impactCd = c.impactCd ?? 0;
     this.decideTimer = c.decideTimer;
     this.recentKills = c.recentKills;
     this.respawnAt = new Map(c.respawnAt);
@@ -320,6 +369,13 @@ export class Match {
   }
 
   step(intents: readonly Intent[]): void {
+    // round-start countdown: nothing at all steps (no world, no timers, no recording), so every fighter, cooldown and
+    // clock is exactly as the round was set up when the fight starts. The inputs of these ticks are ignored.
+    if (this.phase === 'fight' && this.countdownTicks > 0) {
+      this.countdownTicks--;
+      if (this.countdownTicks % Math.round(1 / DT) === 0) this.events.push({ t: 'countdown', n: this.countdownTicks > 0 ? Math.round(this.countdownTicks * DT) : 0 });
+      return;
+    }
     const w = this.world;
     const evStart = w.events.length;
     const bounty = this.bounty; // who wore the crown when this tick started
@@ -406,6 +462,15 @@ export class Match {
     const w = this.world;
     for (let i = from; i < w.events.length; i++) {
       const e = w.events[i];
+      const roster = this.cfg.fighters.length;
+      if (e.t === 'hit') {
+        if (!e.corpse && e.victim < roster && (e.damage >= IMPACT.bigDamage || ((e.kb ?? 0) >= IMPACT.bigKb && e.damage >= IMPACT.bigKbDamage))) this.impactSlow(false, e.x, e.y);
+      } else if (e.t === 'clashBlast') this.impactSlow(false, e.x, e.y);
+      else if (e.t === 'crash') {
+        if (e.f < roster && e.speed >= IMPACT.crashSpeed) this.impactSlow(false, e.x, e.y);
+      } else if (e.t === 'kill') {
+        if (e.victim < roster && !(this.cfg.mode === 'coop' && this.cfg.fighters[e.victim].isBot)) this.impactSlow(true, e.x, e.y);
+      }
       if (e.t === 'hit' && !e.corpse && e.attacker >= 0 && e.attacker !== e.victim) {
         this.stats[e.attacker].damage += e.damage;
       } else if (e.t === 'block' && e.attacker >= 0 && e.attacker !== e.victim) {
@@ -788,11 +853,20 @@ export class Match {
   }
 
   private endRound(): void {
+
     this.lastRecording = this.recording;
     const alive = [...this.world.aliveTeams()];
-    const winner = alive.length === 1 ? alive[0] : null;
-    this.roundWinner = winner;
+    let winner = alive.length === 1 ? alive[0] : null;
     const teams=[...new Set(this.cfg.fighters.map((_,i)=>this.teamOf(i)))];
+    if (alive.length === 0 && this.brawlEliminated.size > 0) {
+      // everybody is down: the last teams to fall within DRAW_WINDOW of each other are tied (a DRAW, equal places and
+      // points); a team that outlived the others by more than the window wins
+      const last = Math.max(...this.brawlEliminated.values());
+      const tied = teams.filter(t => (this.brawlEliminated.get(t) ?? -Infinity) >= last - Math.round(DRAW_WINDOW / DT));
+      for (const t of tied) this.brawlEliminated.set(t, last);
+      winner = tied.length === 1 ? tied[0] : null;
+    }
+    this.roundWinner = winner;
     this.roundPlacements=rankBrawl(teams,this.brawlEliminated);
     for(const placement of this.roundPlacements)this.scores.set(placement.team,(this.scores.get(placement.team)??0)+placement.points);
     if (winner !== null) {
@@ -819,22 +893,38 @@ export class Match {
     this.startRound();
   }
 
-  /** seconds are REAL seconds at 20% speed */
-  private startSlowmo(realSeconds: number, x: number, y: number): void {
-    const scale = 0.2;
+  /** seconds are REAL seconds at `scale` speed (default 20%); `focus` = the camera cuts to the spot */
+  private startSlowmo(realSeconds: number, x: number, y: number, scale = 0.2, focus = true): boolean {
     const ticks = Math.round(realSeconds * 60 * scale);
-    if (ticks <= this.slowmoTicks) return;
+    if (ticks <= this.slowmoTicks) return false;
     this.slowmoTicks = ticks;
     this.slowmoLen = ticks;
-    this.cinematic = { x, y, ticks };
+    this.slowmoScale = scale;
+    this.cinematic = focus ? { x, y, ticks } : null;
+    return true;
+  }
+
+  /**
+   * Impact slow-mo: a huge hit (cooldown) or a kill (always) slows the play for a moment. Only the pace changes
+   * (timeScale), the sim itself stays the same, so replays and clips stay exact. The camera is not moved here.
+   */
+  private impactSlow(kill: boolean, x: number, y: number): void {
+    if (this.cfg.impactSlowmo !== true) return;
+    if (!kill && this.impactCd > 0) return;
+    const ok = kill ? this.startSlowmo(IMPACT.killSeconds, x, y, IMPACT.killScale, false) : this.startSlowmo(IMPACT.hitSeconds, x, y, IMPACT.hitScale, false);
+    if (!ok) return;
+    this.impactCd = IMPACT.cooldown;
+    this.events.push({ t: 'impactSlow', kill, x, y });
   }
 
   private updateSlowmo(): void {
+    if (this.impactCd > 0) this.impactCd--;
     if (this.slowmoTicks > 0) {
       this.slowmoTicks--;
       const p = this.slowmoTicks / this.slowmoLen; // 1 -> 0
-      // hold at 20%, ease back to 100% over the last 30%
-      this.cineScale = p > 0.3 ? 0.2 : 0.2 + (1 - p / 0.3) * 0.8;
+      // hold at the slow-mo speed, ease back to 100% over the last 30%
+      const s = this.slowmoScale;
+      this.cineScale = p > 0.3 ? s : s + (1 - p / 0.3) * (1 - s);
       if (this.cinematic) this.cinematic.ticks = this.slowmoTicks;
       if (this.slowmoTicks === 0) {
         this.cineScale = 1;

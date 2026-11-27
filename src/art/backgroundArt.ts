@@ -34,6 +34,8 @@ import {
   water,
 } from './bgKit';
 import { paintValleyBackground } from './valleyArt';
+import { paintCelestialBackground } from './celestialArt';
+import { paintVoidBackground } from './voidArt';
 
 // Procedural parallax backgrounds per map theme, rendered by render/Parallax.ts (match backdrop + title screen).
 // Each theme is a stack of 640x360 horizontally tileable layers, back to front:
@@ -88,6 +90,8 @@ export const BACKGROUNDS: Record<string, BackgroundDef> = {
   neon: { sky: '#080a1e', far: 0.07, mid: 0.2, near: 0.35, clouds: { factor: 0.1, drift: 4 }, fx: { on: 'mid', frames: 4, period: 0.3 } },
   dojo: { sky: '#2a1a3a', far: 0.05, mid: 0.14, near: 0.28, clouds: { factor: 0.08, drift: 5 }, fx: { on: 'mid', frames: 4, period: 0.28 } },
   museum: { sky: '#060a1a', far: 0.05, mid: 0.15, near: 0.3, clouds: { factor: 0.07, drift: 4 }, fx: { on: 'mid', frames: 4, period: 0.5 } },
+  void: { sky: '#06030f', far: 0.03, mid: 0.1, near: 0.2, clouds: { factor: 0.06, drift: 2 }, fx: { on: 'mid', frames: 4, period: 0.5 } },
+  celestial: { sky: '#0c0824', far: 0.04, mid: 0.12, near: 0.24, clouds: { factor: 0.07, drift: 5 }, fx: { on: 'far', frames: 4, period: 0.45 } },
 };
 
 type Painter = (pc: PixelCanvas, layer: BgLayer, frame: number, frames: number) => void;
@@ -949,7 +953,14 @@ const PAINTERS: Record<string, Painter> = {
     }
   },
 
+  // CELESTIAL COLOSSEUM: twilight over a sea of clouds, aurora, a huge moon, the setting sun, floating islands (celestialArt.ts)
+  celestial: (pc, layer, frame, frames) => paintCelestialBackground(pc, layer, frame, frames),
+
+  // TOURNAMENT ARENA: black-violet space, many stars, a faint nebula, far rocks (voidArt.ts)
+  void: (pc, layer, frame, frames) => paintVoidBackground(pc, layer, frame, frames),
+
   // SKY CITADEL: above a sea of clouds, floating islands with ruined colonnades, motes drifting.
+
   citadel: layered({
     far: (pc) => {
       skyGrad(pc, ['#5a72a0', '#8aaccc', '#cfe0e4'], 0, H, 6);

@@ -68,7 +68,7 @@ export class HeroComboArt {
     }
     if(f.hero==='goku'&&lv>0){
       // Ki-coated blows with staggered arm afterimages: visual echoes never deal extra damage.
-      const c=lv===4?0x6fd9ff:0xffdc67,hx=x+side*(reach-2)*extension;
+      const c=lv>=3?0x6fd9ff:0xffdc67,hx=x+side*(reach-2)*extension;
       for(let i=2;i>=0;i--){
         const yy=handY+i*2,xx=hx-side*i*4,alpha=opacity*(i===0?.85:.2);
         this.front.lineStyle(i===0?3:2,c,alpha).lineBetween(x+side*3,y-15,xx,yy);

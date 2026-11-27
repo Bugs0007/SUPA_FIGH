@@ -99,6 +99,7 @@ export function explode(w: World, x: number, y: number, ex: ExplosionStats, owne
       stun: 0.3,
       knockdown: push > 0.2,
       ignoreInvuln: true,
+      breakSuperGuard: ex.breakSuperGuard,
       x: hx,
       y: hy,
     });

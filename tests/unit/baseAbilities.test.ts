@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { TILE } from '../../src/sim/constants';
 import { HEROES, HOLD_FLY } from '../../src/sim/data/heroes';
-import { transform } from '../../src/sim/hero';
+import { transform as bankForm, revealForm } from '../../src/sim/hero';
 import type { Intent } from '../../src/sim/intent';
 import type { MapDef } from '../../src/sim/map/mapData';
 import { World } from '../../src/sim/world';
 import { intent } from './helpers';
+
+/** an orb, and the form shown at once (in a match orbs only bank a form until the ultimate fires; these tests are about the form,
+    so the first form also comes with a charged ultimate, as orbs used to give) */
+const transform = (...a: Parameters<typeof bankForm>): number => { const first = a[1].power !== 'hero'; const l = bankForm(...a); revealForm(...a); if (first) a[1].specialCd = 0; return l; };
 
 // D51: every hero has a signature move in base form on the ABILITY button.
 
@@ -78,12 +82,18 @@ describe('Goku: instant transmission', () => {
     const range = HEROES.goku.base.blink!.range;
     expect(f.x - x0).toBeGreaterThan(range - 12);
     expect(f.x - x0).toBeLessThanOrEqual(range + 1);
-    expect(f.baseCd).toBeGreaterThan(1.5);
-    // on cooldown: a second press does nothing
+    // (3 charges: a quick chain; after the third blink a press does nothing until a charge is back)
+    expect(f.baseCd).toBeGreaterThan(0);
+    expect(f.baseUsed).toBe(1);
     hold(w, 20, {});
+    tp(w, { moveX: 1 });
+    hold(w, 20, {});
+    tp(w, { moveX: 1 });
+    hold(w, 20, {});
+    expect(f.baseUsed).toBe(3);
     const x1 = f.x;
     tp(w, { moveX: 1 });
-    expect(Math.abs(f.x - x1)).toBeLessThan(4); // (only the run, no second jump)
+    expect(Math.abs(f.x - x1)).toBeLessThan(4); // (only the run, no fourth jump)
   });
 
   it('goes in the direction held: left, up (into the air) and facing when nothing is held', () => {

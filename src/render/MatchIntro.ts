@@ -8,6 +8,8 @@ import { VIEW_H, VIEW_W } from '../game/display';
 import { teamKey } from '../sim/combat';
 import { heroDef } from '../sim/data/heroes';
 import { formName } from '../sim/hero';
+import { DT } from '../sim/constants';
+import { FIGHT_FLASH, type Match } from '../sim/match';
 import type { World } from '../sim/world';
 import { PORTRAIT_W } from '../trailer/rig';
 import type { MatchScene } from '../scenes/MatchScene';
@@ -17,6 +19,11 @@ export const INTRO_TICKS = 150;
 const FADE = 24;
 const TAG_FROM = 8;
 const GOLD = 0xffd76a;
+/** the "3, 2, 1, FIGHT!" numbers: colour per number, and how long FIGHT! stays (sim ticks) */
+const COUNT_COLORS: Record<number, number> = { 3: 0xffffff, 2: GOLD, 1: 0xff9a3c };
+const FIGHT_COLOR = 0xea4a4a;
+const FIGHT_TICKS = Math.round(FIGHT_FLASH / DT);
+const COUNT_Y = 214;
 
 type Font = 'pxo' | 'smo';
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
@@ -50,13 +57,56 @@ export class MatchIntro {
   private rows: Row[] = [];
   private tags: Tag[] = [];
   private readonly portrait: boolean;
+  private cdMain: Phaser.GameObjects.BitmapText;
+  private cdShadow: Phaser.GameObjects.BitmapText;
 
   constructor(
     private readonly scene: Phaser.Scene,
     private readonly ms: MatchScene,
+    /** false: only the 3-2-1 countdown, no versus banner / name tags (Videos tab "VS intro" off) */
+    private readonly banner = true,
   ) {
     this.portrait = !!ms.trailer?.portrait;
     this.root = scene.add.container(0, 0).setDepth(13).setVisible(false);
+    this.cdShadow = scene.add.bitmapText(VIEW_W / 2, COUNT_Y, 'pxo', '').setOrigin(0.5).setTint(0x1a0a10).setDepth(14).setVisible(false);
+    this.cdMain = scene.add.bitmapText(VIEW_W / 2, COUNT_Y, 'pxo', '').setOrigin(0.5).setDepth(14).setVisible(false);
+  }
+
+  /**
+   * The big "3", "2", "1", "FIGHT!". Pure function of the match state (countdownTicks, then world.tick), so it is the
+   * same in play, in the network mirror and in the frame-stepped video capture.
+   */
+  private updateCountdown(m: Match | null): void {
+    let label = '';
+    let scale = 1;
+    let alpha = 1;
+    let color = 0xffffff;
+    if (m && m.countdownTotal > 0 && m.phase === 'fight') {
+      const per = Math.round(1 / DT);
+      if (m.countdownTicks > 0) {
+        const n = Math.ceil(m.countdownTicks / per);
+        const p = (per - (m.countdownTicks - (n - 1) * per)) / per; // 0..1 inside this number
+        label = String(n);
+        color = COUNT_COLORS[n] ?? 0xffffff;
+        scale = 6 * (1 + 0.8 * (1 - easeOut(clamp(p / 0.25, 0, 1))));
+        alpha = 1 - 0.7 * clamp((p - 0.7) / 0.3, 0, 1);
+      } else if (m.world.tick < FIGHT_TICKS) {
+        const p = m.world.tick / FIGHT_TICKS;
+        label = 'FIGHT!';
+        color = FIGHT_COLOR;
+        scale = 4 * (1 + 1.0 * (1 - easeOut(clamp(p / 0.2, 0, 1))));
+        alpha = 1 - clamp((p - 0.7) / 0.3, 0, 1);
+      }
+    }
+    const show = label !== '';
+    this.cdMain.setVisible(show);
+    this.cdShadow.setVisible(show);
+    if (!show) return;
+    const maxW = this.portrait ? PORTRAIT_W - 6 : VIEW_W - 20;
+    while (scale > 1 && textWidth(label, 'pxo') * scale > maxW) scale -= 0.25;
+    const x = Math.round(VIEW_W / 2);
+    this.cdMain.setText(label).setScale(scale).setTint(color).setAlpha(alpha).setPosition(x, COUNT_Y);
+    this.cdShadow.setText(label).setScale(scale).setAlpha(alpha).setPosition(x + Math.max(1, Math.round(scale / 3)), COUNT_Y + Math.max(1, Math.round(scale / 3)));
   }
 
   /** true while the banner is on screen (the HUD hides its own round banner then) */
@@ -66,15 +116,20 @@ export class MatchIntro {
 
   update(): void {
     const ms = this.ms;
-    if (!ms?.match || ms.net) return;
+    if (!ms?.match) return;
+    this.updateCountdown(ms.replay ? null : ms.match);
+    if (ms.net || !this.banner) return;
+
     const w = ms.match.world;
     if (ms.replay) {
       this.root.setVisible(false);
       return;
     }
-    if (w !== this.world || w.tick < this.t0) this.begin(w);
+    // the clock counts the frozen countdown ticks too, so the banner plays while the numbers count down
+    const clock = ms.match.roundClock;
+    if (w !== this.world || clock < this.t0) this.begin(w);
     if (this.done) return;
-    const t = w.tick - this.t0;
+    const t = clock - this.t0;
     if (t >= INTRO_TICKS) {
       this.done = true;
       this.root.setVisible(false);
@@ -91,7 +146,8 @@ export class MatchIntro {
 
   private begin(w: World): void {
     this.world = w;
-    this.t0 = w.tick;
+    this.t0 = this.ms.match.roundClock;
+
     this.done = false;
     this.root.removeAll(true);
     this.rows = [];

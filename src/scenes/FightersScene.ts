@@ -13,6 +13,10 @@ import { HeroLiveGallery } from './HeroLiveGallery';
 import { demoMoveName, type DemoMode } from './heroDemo';
 import { hint, HintBar, meter } from './kit';
 import { bindZoom, fighterPreview } from './ui';
+import { padMenu } from '../input/gamepad';
+import { keyboard } from '../input/keyboard';
+import { openHeroRating } from '../feedback/heroRatingOverlay';
+import { trackScreen } from '../online/telemetry';
 
 type Group = HeroAnime | 'original';
 const THEMES: Record<Group, { name: string; light: number; dark: number }> = {
@@ -103,6 +107,7 @@ export class FightersScene extends Phaser.Scene {
   }
 
   create(data: RosterData = {}): void {
+    trackScreen('fighters');
     this.dataIn = data;
     this.hero = heroDef(data.hero)?.id ?? (data.hero === '' || data.picker ? '' : 'naruto');
     this.group = heroDef(this.hero)?.anime ?? 'original';
@@ -147,8 +152,29 @@ export class FightersScene extends Phaser.Scene {
     shown.forEach((id, i) => this.buildCard(id, (VIEW_W - shown.length * CARD_W - (shown.length - 1) * 6) / 2 + i * (CARD_W + 6)));
 
     this.bar = new HintBar(this);
-    this.bar.set([hint.move('ANIME', 'ud'), hint.move('FIGHTER', 'lr'), hint.ok(data.picker ? 'SELECT' : 'SEE MOVES'), hint.back('BACK')]);
+    const rate = data.picker ? [] : [hint.key('RATE', ['R'], [3])];
+    this.bar.set([hint.move('ANIME', 'ud'), hint.move('FIGHTER', 'lr'), hint.ok(data.picker ? 'SELECT' : 'SEE MOVES'), ...rate, hint.back('BACK')]);
+    if (!data.picker && this.group !== 'original') this.buildRateButton();
     this.render();
+  }
+
+  /** Like / dislike and reviews for the selected hero (HTML overlay, src/feedback/heroRatingOverlay.ts). */
+  private canRate(): boolean {
+    return !this.dataIn.picker && !this.dataIn.showMoves && !this.dataIn.choosePokemon && !!heroDef(this.hero);
+  }
+
+  private rate(): void {
+    if (!this.canRate()) return;
+    audio.play('uiOk');
+    openHeroRating(this.hero, heroDef(this.hero)?.name ?? this.hero);
+  }
+
+  /** Top right "RATE" button (mouse and touch; keyboard R, pad Y / triangle). */
+  private buildRateButton(): void {
+    const x = VIEW_W - 84, y = 8, w = 74, h = 18;
+    this.add.graphics().fillStyle(0x3a3054, 1).fillRect(x, y, w, h).lineStyle(1, 0xf8c840, 0.9).strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    this.add.bitmapText(x + w / 2, y + h / 2, 'smo', 'RATE HERO').setOrigin(0.5).setTint(0xffe9c5);
+    this.add.zone(x, y, w, h).setOrigin(0).setInteractive({ useHandCursor: true }).on('pointerdown', () => this.rate());
   }
 
   private buildCard(hero: string, x: number): void {
@@ -296,6 +322,10 @@ export class FightersScene extends Phaser.Scene {
       } else if (menu.confirm()) this.gallery.replay();
       else this.gallery.update();
       this.bar.update();
+      return;
+    }
+    if (this.canRate() && (keyboard.justPressed('KeyR') || padMenu.justPressed(3))) {
+      this.rate();
       return;
     }
     if (menu.back()) {

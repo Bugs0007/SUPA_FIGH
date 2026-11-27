@@ -23,7 +23,7 @@ it('keeps the real Naruto damage intact and prevents clone friendly fire',()=>{
 });
 
 it.each([0,1,2,3,4])('shares one clone damage budget at starting form %i',startForm=>{
- const w=new World(FLAT,[{...spec('N'),hero:'naruto',startForm},spec('E')],{friendlyFire:false,weaponSpawnRate:0,gravityScale:1},42);
+ const w=new World(FLAT,[{...spec('N'),hero:'naruto',startForm,showForm:true},spec('E')],{friendlyFire:false,weaponSpawnRate:0,gravityScale:1},42);
  const n=w.fighters[0],v=w.fighters[1];n.hp=70;summonClones(w,n);v.invuln=0;
  const clones=w.fighters.filter(f=>f.master===0&&f.alive);
  for(const c of clones)applyHit(w,v,{damage:20,kbX:0,kbY:0,attacker:c.id,weapon:'rasengan',kind:'melee',ignoreInvuln:true});

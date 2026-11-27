@@ -94,6 +94,8 @@ class PadMenu {
   private cur: boolean[][] = [];
   private prevAxis: number[][] = [];
   private curAxis: number[][] = [];
+  /** an HTML overlay (feedback form) is open: menus see no pad presses */
+  blocked = false;
 
   update(): void {
     this.prev = this.cur;
@@ -111,6 +113,7 @@ class PadMenu {
 
   /** button pressed this frame on pad `slot` (or any pad if slot < 0) */
   justPressed(button: number, slot = -1): boolean {
+    if (this.blocked) return false;
     for (let s = 0; s < this.cur.length; s++) {
       if (slot >= 0 && s !== slot) continue;
       if (this.cur[s][button] && !this.prev[s]?.[button]) return true;
@@ -120,6 +123,7 @@ class PadMenu {
 
   /** stick flicked to a direction this frame: axis 0 = x, 1 = y; dir -1/1 */
   flicked(ax: number, dir: number): boolean {
+    if (this.blocked) return false;
     for (let s = 0; s < this.curAxis.length; s++) {
       if (this.curAxis[s][ax] === dir && this.prevAxis[s]?.[ax] !== dir) return true;
     }
@@ -128,6 +132,7 @@ class PadMenu {
 
   /** first button pressed this frame on a pad (rebinding capture) */
   firstJustPressed(slot: number): number | null {
+    if (this.blocked) return null;
     const c = this.cur[slot];
     if (!c) return null;
     for (let b = 0; b < c.length; b++) if (c[b] && !this.prev[slot]?.[b]) return b;

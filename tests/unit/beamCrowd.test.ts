@@ -4,7 +4,7 @@ import {summonClones} from '../../src/sim/hero';
 import {World} from '../../src/sim/world';
 import {FLAT,spec,intent} from './helpers';
 function fire(extra:boolean,form=0,clones=false){
- const w=new World(FLAT,[{...spec('G'),hero:'goku',startForm:form},{...spec('N'),hero:'naruto'},spec('E')],{friendlyFire:false,weaponSpawnRate:0,gravityScale:1},42);
+ const w=new World(FLAT,[{...spec('G'),hero:'goku',startForm:form,showForm:true},{...spec('N'),hero:'naruto'},spec('E')],{friendlyFire:false,weaponSpawnRate:0,gravityScale:1},42);
  w.fighters.slice(0,3).forEach((f,i)=>{f.x=f.px=[70,100,extra?130:400][i];f.y=f.py=144;f.vx=f.vy=f.invuln=0;f.facing=1;});
  if(clones){summonClones(w,w.fighters[1]);w.fighters.filter(c=>c.master===1&&c.alive).forEach((c,i)=>{c.x=c.px=112+i*10;c.y=c.py=144;c.vy=c.invuln=0;});}
  const damage=new Map<number,number>();

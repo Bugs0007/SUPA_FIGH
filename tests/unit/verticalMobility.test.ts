@@ -3,9 +3,13 @@ import { World } from '../../src/sim/world';
 import { HeroMobility, dashRoute } from '../../src/ai/heroMove';
 import { BotController } from '../../src/ai/bot';
 import { navFor } from '../../src/ai/nav';
-import { transform } from '../../src/sim/hero';
+import { transform as bankForm, revealForm } from '../../src/sim/hero';
 import { TK } from '../../src/sim/map/tiles';
 import { FLAT, intent, run, spec } from './helpers';
+
+/** an orb, and the form shown at once (in a match orbs only bank a form until the ultimate fires; these tests are about the form,
+    so the first form also comes with a charged ultimate, as orbs used to give) */
+const transform = (...a: Parameters<typeof bankForm>): number => { const first = a[1].power !== 'hero'; const l = bankForm(...a); revealForm(...a); if (first) a[1].specialCd = 0; return l; };
 
 function arena(hero:string,level=0){
   const w=new World(FLAT,[{...spec('A'),hero},spec('E')],{friendlyFire:false,weaponSpawnRate:0,gravityScale:1},3);
@@ -55,7 +59,7 @@ it(`${hero} bot selects and reaches an overhead orb instead of a ladder route`,(
   for(let t=0;t<160&&orb.active;t++){
     const out=bot.poll();ability ||= out.ability&&out.moveY===-1;w.step([out]);
   }
-  expect(ability).toBe(true);expect(orb.active).toBe(false);expect(f.powerLevel).toBe(1);
+  expect(ability).toBe(true);expect(orb.active).toBe(false);expect(f.formBank).toBe(1);
 });
 it('transformed Naruto uses Clone Launch for a clear upward orb route while Rasengan is recharging',()=>{
   const w=arena('naruto',1),f=w.fighters[0];w.map.set(4,4,TK.PLAT_METAL);

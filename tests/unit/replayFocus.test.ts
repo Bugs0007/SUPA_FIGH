@@ -5,11 +5,14 @@ import { World } from '../../src/sim/world';
 import { FLAT, intent, spec } from './helpers';
 
 function recording(environmental:boolean){
-  const specs=[{...spec('N'),hero:'naruto',startForm:environmental?1:4},spec('E')];
+  const specs=[{...spec('N'),hero:'naruto',startForm:environmental?1:4,showForm:true},spec('E')];
   const settings={friendlyFire:false,weaponSpawnRate:0,gravityScale:1,modifiers:environmental?[]:['glassJaw']};
   const w=new World(FLAT,specs,settings,3),rec=new RoundRecording(FLAT,specs,settings,3,w.fighters.length);
-  for(let t=0;t<600;t++){
-    const inputs=[intent(t<2?{ability:true,kick:true}:{}),intent()];rec.record(inputs,0);w.step(inputs);
+  // a start-form ultimate begins empty: wait for it to charge, then fire it
+  let fireAt=-1;
+  for(let t=0;t<4000;t++){
+    if(fireAt<0&&w.fighters[0].specialCd<=0)fireAt=t;
+    const inputs=[intent(fireAt>=0&&t-fireAt<2?{ability:true,kick:true}:{}),intent()];rec.record(inputs,0);w.step(inputs);
     const kill=w.events.find(e=>e.t==='kill'&&e.victim===1);
     if(kill?.t==='kill'&&rec.finalKillTick<0){
       rec.finalKillTick=w.tick;rec.finalKillVictim=kill.victim;rec.finalKillAttacker=kill.killer;rec.finalKillWeapon=kill.weapon;
@@ -24,7 +27,7 @@ function recording(environmental:boolean){
 }
 function prepare(rec:RoundRecording){
   const focus=new ReplayFocus(rec);let chunks=0;
-  while(!focus.prepare(7)){if(chunks++>200)throw new Error('Replay analysis did not finish');}
+  while(!focus.prepare(7)){if(chunks++>2000)throw new Error('Replay analysis did not finish');}
   return focus;
 }
 it('follows the exact finishing projectile in flight, then holds its impact for a direct kill',()=>{

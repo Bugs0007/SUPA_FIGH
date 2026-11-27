@@ -5,8 +5,12 @@ import { TILE } from '../../src/sim/constants';
 import { SLOT, weaponDef } from '../../src/sim/data/weapons';
 import { getMap } from '../../src/sim/map/maps';
 import { World } from '../../src/sim/world';
-import { transform } from '../../src/sim/hero';
+import { transform as bankForm, revealForm } from '../../src/sim/hero';
 import { FLAT, intent, spec } from './helpers';
+
+/** an orb, and the form shown at once (in a match orbs only bank a form until the ultimate fires; these tests are about the form,
+    so the first form also comes with a charged ultimate, as orbs used to give) */
+const transform = (...a: Parameters<typeof bankForm>): number => { const first = a[1].power !== 'hero'; const l = bankForm(...a); revealForm(...a); if (first) a[1].specialCd = 0; return l; };
 
 describe('bots', () => {
   it('bot-only matches finish rounds, kill each other and never get stuck', () => {
@@ -132,7 +136,7 @@ describe('bots and hero powers (M9)', () => {
     expect(used).toBe(true);
   });
 
-  it('a hero bot goes for a power orb across the map and transforms', () => {
+  it('a hero bot goes for a power orb across the map and banks a form', () => {
     const w = new World(getMap('test'), [heroSpec('bot', 'goku')], { friendlyFire: false, weaponSpawnRate: 0, gravityScale: 1 }, 3);
     const f = w.fighters[0];
     f.x = f.px = 4 * TILE;
@@ -141,11 +145,12 @@ describe('bots and hero powers (M9)', () => {
     const bot = new BotController(() => w, 0, { difficulty: 'normal', seed: 1 });
     for (let t = 0; t < 60 * 25 && !f.power; t++) w.step([bot.poll()]);
     expect(f.power).toBe('hero');
-    expect(f.powerLevel).toBe(1);
+    // (an orb banks the form: it shows when the ultimate next fires)
+    expect(f.formBank).toBe(1);
   });
 
   it('bots with heroes and power-ups finish matches without getting stuck', () => {
-    const r = runBotSim({ matches: 1, bots: 6, map: 'alien', difficulty: 'normal', seed: 5, heroes: ['naruto', 'luffy', 'goku'], heroPowers: true });
+    const r = runBotSim({ matches: 1, bots: 6, map: 'alien', difficulty: 'normal', seed: 5, heroes: ['naruto', 'luffy', 'goku'], heroPowers: true, roundCap: 240 }); // (rounds with slow ultimates, air combos and bounced shots can take over two minutes)
     expect(r.timeouts).toBe(0);
     expect(r.totalKills).toBeGreaterThan(5);
     expect(r.maxIdle, r.idleAt).toBeLessThan(10);

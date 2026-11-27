@@ -24,6 +24,7 @@ import { drawBlackCloverFighter, drawBlackCloverProjectile } from './BlackClover
 import { drawBleachFighter, drawBleachProjectile } from './BleachAbilityArt';
 import { drawOnePieceFighter, drawOnePieceProjectile } from './OnePieceAbilityArt';
 import { drawVegetaFighter, drawVegetaProjectile } from './VegetaAbilityArt';
+import { drawJirenFighter } from './JirenFx';
 import { drawRasenShuriken, drawRasenWindBurst, RASEN_WIND_BURST_TIME } from './RasenShurikenArt';
 import { RosterSpecialArt } from './RosterSpecialArt';
 import { drawGearFiveCloud, drawTransformation, transformationTiming, type TransformationCue } from './TransformationArt';
@@ -153,10 +154,10 @@ export class HeroFx {
     }
   }
 
-  private readonly xforms = new Map<number, TransformationCue & { burst: boolean }>();
+  private readonly xforms = new Map<number, TransformationCue & { burst: boolean; spirit: boolean }>();
 
-  startTransform(fid: number, level: number, c0: number, c1: number): void {
-    this.xforms.set(fid, { age: 0, primary: c0, highlight: c1, level, burst: false });
+  startTransform(fid: number, level: number, c0: number, c1: number, spirit = true): void {
+    this.xforms.set(fid, { age: 0, primary: c0, highlight: c1, level, burst: false, spirit });
   }
 
   private ring(g: Phaser.GameObjects.Graphics, cx: number, cy: number, r: number, color: number, alpha: number, ry = 1): void {
@@ -181,7 +182,8 @@ export class HeroFx {
       const px = lerp(f.px, f.x, alpha);
       const py = lerp(f.py, f.y, alpha);
       if (timing) {
-        if (x.level === 4 && (f.hero === 'naruto' || f.hero === 'sasuke')) {
+        if (x.spirit && x.level === 4 && (f.hero === 'naruto' || f.hero === 'sasuke')) {
+
           const castingAvatar = f.state === 'special' && f.specialKind === 'bomb';
           if (!castingAvatar) this.avatars.powerReveal(f.hero === 'naruto' ? 'kurama' : 'susanoo', px, py, f.facing, x.age / timing.duration, x.age, !f.grounded);
           continue;
@@ -226,11 +228,11 @@ export class HeroFx {
     }
   }
 
-  private clashes: { x: number; y: number; t: number; c0: number; c1: number }[] = [];
+  private clashes: { x: number; y: number; t: number; c0: number; c1: number; hold: number; k: number }[] = [];
 
-  /** Two Rasengan / Chidori orbs met at (x, y): c0 / c1 = the two orbs' colours. */
-  startClash(x: number, y: number, c0: number, c1: number): void {
-    this.clashes.push({ x, y, t: 0, c0, c1 });
+  /** Two Rasengan / Chidori orbs met at (x, y): c0 / c1 = the two orbs' colours. `hold` > 0: a struggle of that many seconds. */
+  startClash(x: number, y: number, c0: number, c1: number, hold = 0, k = 1): void {
+    this.clashes.push({ x, y, t: 0, c0, c1, hold, k });
   }
 
   /**
@@ -242,7 +244,34 @@ export class HeroFx {
     for (let i = this.clashes.length - 1; i >= 0; i--) {
       const c = this.clashes[i];
       c.t += dt;
+      if (c.hold > 0) {
+        // the struggle: a pulsing white core, rings squeezing in and cracks in both colours, until the blast
+        if (c.t > c.hold) {
+          this.clashes.splice(i, 1);
+          continue;
+        }
+        const pulse = (c.t * 8) % 1;
+        const K = c.k;
+        this.disc(g, c.x, c.y, (7 + Math.sin(c.t * 40) * 2 + c.t * 8) * K, 0xffffff, 0.9);
+        this.disc(g, c.x, c.y, (14 + pulse * 6) * K, c.t % 0.1 < 0.05 ? c.c0 : c.c1, 0.3);
+        this.ring(g, c.x, c.y, (26 - pulse * 20) * K, 0xffffff, pulse);
+        const step = Math.floor(c.t * 30);
+        for (let b = 0; b < 10; b++) {
+          let px = c.x;
+          let py = c.y;
+          const a = (b / 10) * Math.PI * 2 + step * 0.9;
+          for (let s = 0; s < 6; s++) {
+            const j = Math.sin(b * 7.1 + s * 3.3 + step * 5.7) * 3 * K;
+            px += Math.cos(a) * 4 * K - Math.sin(a) * j;
+            py += Math.sin(a) * 4 * K + Math.cos(a) * j;
+
+            g.fillStyle(s < 2 ? 0xffffff : b % 2 ? c.c0 : c.c1, 1).fillRect(Math.round(px), Math.round(py), 1, 1);
+          }
+        }
+        continue;
+      }
       if (c.t > 0.45) {
+
         this.clashes.splice(i, 1);
         continue;
       }
@@ -335,6 +364,11 @@ export class HeroFx {
         this.formComboArt(v,x,y,time);
         continue;
       }
+      if(f.state==='special'&&f.specialKind==='airLaunch'&&f.hero==='naruto'){
+        this.choreography.airLaunch(v,x,y);
+        for(let i=0;i<5&&f.charge===1;i++)this.back.fillStyle(0xffd05a,.3).fillRect(Math.round(x)-f.facing*(10+i*7),Math.round(y)-16+i%3*4,5,1);
+      }
+
       if (f.state === 'special' && f.specialKind === 'dragonFist') {
         const fist = v.frontHand() ?? { x: x + f.facing * 10, y: y - f.h / 2 };
         drawDragonFist(this.back, this.front, fist.x, fist.y, f.facing, f.stretchAngle, f.stateTime);
@@ -358,7 +392,8 @@ export class HeroFx {
       if (drawOnePieceFighter(this.back, this.front, v, x, y, time, this.previewReach) ||
           drawBleachFighter(this.back, this.front, v, x, y, time, this.previewReach) ||
           drawBlackCloverFighter(this.back, this.front, v, x, y, time, this.previewReach) ||
-          drawVegetaFighter(this.back, this.front, v, x, y, time)) continue;
+          drawVegetaFighter(this.back, this.front, v, x, y, time) ||
+          drawJirenFighter(this.back, this.front, f, x, y, v.frontHand(), time)) continue;
       if (this.rosterSpecialArt.drawFighter(v, x, y)) continue;
       const sk = f.specialKind;
       if (f.hero === 'sasuke') {

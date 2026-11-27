@@ -27,7 +27,7 @@ it(`${hero} collects power orbs during ${kind}`,()=>{
   f.dashAngle=0;f.recoverAt=0;f.charge=0;f.anchorX=200;f.anchorY=144;f.facing=1;
   const orb=w.spawnItem('powerorb',0,1,86,135);
   run(w,3,()=>[intent({ability:true})]);
-  expect(orb.active).toBe(false);expect(f.powerLevel).toBe(1);
+  expect(orb.active).toBe(false);expect(f.formBank).toBe(1);expect(f.powerLevel).toBe(0);
 });
 it('Kirin grows on every form and remains on the pixel grid',()=>{
   const sizes=[];
@@ -101,7 +101,7 @@ it('Kirin has a broad continuous body all the way from the ceiling to its descen
   }
 });
 it('Kirin can miss an enemy that escapes the marked strike position',()=>{
-  const w=new World(FLAT,[{...spec('A'),hero:'sasuke',startForm:1},spec('B')],{friendlyFire:false,weaponSpawnRate:0,gravityScale:1},2);run(w,5);
+  const w=new World(FLAT,[{...spec('A'),hero:'sasuke',startForm:1,showForm:true},spec('B')],{friendlyFire:false,weaponSpawnRate:0,gravityScale:1},2);run(w,5);
   const [f,e]=w.fighters;f.x=70;f.y=144;e.x=240;e.y=144;f.invuln=e.invuln=0;
   w.step([intent({ability:true,attack:true})]);
   e.x=320;e.y=80;const hp=e.hp;run(w,20);
@@ -117,7 +117,7 @@ it.each(['naruto','sasuke'])('%s bots use their dash to collect a power orb',her
   expect(mobility.consider(w,f,navFor(FLAT),orb.x,orb.y,w.time,out,false)).toBe(true);
   expect(out.ability).toBe(true);w.step([out]);
   for(let t=0;t<80&&orb.active;t++){const next=intent();mobility.step(w,f,next,w.time);w.step([next]);}
-  expect(orb.active).toBe(false);expect(f.powerLevel).toBe(1);
+  expect(orb.active).toBe(false);expect(f.formBank).toBe(1);expect(f.powerLevel).toBe(0);
 });
 it('expert bots actively evade a visible explosive ultimate projectile',()=>{
   let dodged=0,repeated=0;

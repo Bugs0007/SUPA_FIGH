@@ -271,8 +271,13 @@ export class Room {
       modifiers: c.modifiers.length ? [...c.modifiers] : undefined,
       heroPowers: c.heroPowers,
       fallDeath: c.fallDeath,
+      ghosts: c.ghosts,
+      impactSlowmo: true, // the server plays the slow-mo; LAN clients follow its timeScale
+      countdown: c.countdown,
+
     };
     this.looks = looks;
+
     this.session = new Session(cfg, slots);
     this.state = 'playing';
     this.acc = 0;

@@ -44,8 +44,8 @@ async function run(form:number,group:string[]):Promise<Cell> {
   const {mapIndex,fallDeath,difficulty}=balanceScenario(trial,MAP_LIST.length);
   const map=MAP_LIST[mapIndex].id;
   const roundSeed=(seed+trial*104729+form*7919)>>>0;
-  const m=new Match({mapId:map,mode:'brawl',roundsToWin:0,friendlyFire:false,weaponSpawnRate:0,seed:roundSeed,heroPowers:false,fallDeath,suddenDeath:75,
-   fighters:order.map(hero=>({name:hero,team:0,isBot:true,upJumps:false,hero,startForm:form}))});
+  const m=new Match({mapId:map,mode:'brawl',roundsToWin:0,friendlyFire:false,weaponSpawnRate:0,seed:roundSeed,heroPowers:false,countdown:false,fallDeath,suddenDeath:75,
+   fighters:order.map(hero=>({name:hero,team:0,isBot:true,upJumps:false,hero,startForm:form,showForm:true}))});
   m.recording=null; // input recording is irrelevant to outcomes; do not retain millions of intent frames
   const bots=m.world.fighters.map((f,i)=>new BotController(()=>m.world,i,{difficulty,seed:roundSeed+i*31,clone:f.master>=0}));
   const intents=bots.map(b=>b.poll());

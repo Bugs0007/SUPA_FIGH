@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applyHit } from '../../src/sim/combat';
+import { UNDERDOG } from '../../src/sim/constants';
 import { POKEMON_TIMING, TRAINER_HP } from '../../src/sim/data/pokemon';
 import { trainerProtected } from '../../src/sim/pokemon';
 import { World } from '../../src/sim/world';
@@ -105,6 +106,7 @@ describe('trainer commands and protection', () => {
   });
 
   it('locks the exposed trainer through the return animation and unlocks after the ball closes', () => {
+    UNDERDOG.on = false; // (1 v 2 teams would scale the damage)
     const { world, ash, pokemon } = battle(3);
     expect(ash.maxHp).toBe(TRAINER_HP);
     expect(applyHit(world, ash, { ...hit, ignoreInvuln: true })).toBe(false);
@@ -118,6 +120,7 @@ describe('trainer commands and protection', () => {
     expect(trainerProtected(world, ash)).toBe(false);
     expect(applyHit(world, ash, hit)).toBe(true);
     expect(ash.hp).toBe(TRAINER_HP - hit.damage);
+    UNDERDOG.on = true;
   });
 
   it('returns a defeated partner to its ball before exposing the trainer during cooldown', () => {

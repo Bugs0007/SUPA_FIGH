@@ -7,16 +7,21 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="manifest" href="./manifest.webmanifest" />
-    <title>Brawlkai</title>
-    <meta name="description" content="Brawlkai: a chaotic pixel-art anime brawler for up to 10 fighters. Local multiplayer + bots, in your browser." />
+    <title>Brawlkai - Free Anime Fighting Game in Your Browser (Naruto, Luffy, Goku)</title>
+    <meta name="description" content="Brawlkai is a free pixel-art anime fighting game in your browser. Play Naruto, Luffy, Goku, Sasuke, Ichigo and more, transform, fire ultimates and brawl with up to 10 fighters. No download." />
+    <meta name="keywords" content="brawlkai, anime fighting game, browser fighting game, naruto vs luffy game, anime brawler, pixel fighter, free online fighting game" />
+    <link rel="canonical" href="https://brawlkai.vercel.app/" />
     <meta name="theme-color" content="#0b0912" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Brawlkai" />
-    <meta property="og:title" content="Brawlkai" />
+    <meta property="og:title" content="Brawlkai - Free Anime Fighting Game" />
     <meta property="og:description" content="Tiny fighters. Huge power. A pixel-art anime brawler for up to 10 fighters. Local multiplayer + bots, free in your browser." />
-    <meta property="og:url" content="https://supa-figh.vercel.app" />
+    <meta property="og:url" content="https://brawlkai.vercel.app/" />
     <meta name="twitter:card" content="summary" />
-    <meta name="twitter:title" content="Brawlkai" />
+    <meta name="twitter:title" content="Brawlkai - Free Anime Fighting Game" />
+    <script type="application/ld+json">
+      {"@context":"https://schema.org","@type":"VideoGame","name":"Brawlkai","alternateName":["Brawl Kai","BrawlKai"],"url":"https://brawlkai.vercel.app/","description":"Free pixel-art anime fighting game in your browser. Naruto, Luffy, Goku, Sasuke, Ichigo and more, with transformations and ultimates. Up to 10 fighters, local multiplayer and bots.","genre":["Fighting","Platform fighter","Action"],"gamePlatform":["Web browser","PC","Mobile"],"applicationCategory":"Game","operatingSystem":"Any","playMode":["SinglePlayer","MultiPlayer"],"isAccessibleForFree":true,"sameAs":["https://www.youtube.com/channel/UCZlV-Sb6ky-svs-xs14-NXg"],"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}
+    </script>
     <meta name="twitter:description" content="Tiny fighters. Huge power. A pixel-art anime brawler, free in your browser." />
     <link
       rel="icon"
@@ -72,6 +77,7 @@
         align-items: center;
         justify-content: center;
       }
+      .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
       #crash {
         position: fixed;
         left: 8px;
@@ -95,6 +101,11 @@
     </style>
   </head>
   <body>
+    <header class="sr-only">
+      <h1>Brawlkai: free anime fighting game in your browser</h1>
+      <p>Brawlkai is a free pixel-art anime brawler. Fight as Naruto, Luffy, Goku, Sasuke, Ichigo, Jiren, Yami and more. Power up through transformations, fire ultimates like Rasengan, Gear 5 and Susanoo, and battle up to 10 fighters with friends or bots. No download, no sign-up.</p>
+    </header>
+    <noscript><p>Brawlkai needs JavaScript to run. It is a free anime fighting game you play in your browser.</p></noscript>
     <div id="game"></div>
     <div id="crash"></div>
     <div id="rotate"><div class="phone"></div>TURN YOUR PHONE SIDEWAYS</div>

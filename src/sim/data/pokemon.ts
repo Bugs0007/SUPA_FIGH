@@ -1,4 +1,7 @@
-import { FIGHTER_H, FIGHTER_W, HEALTH_MULT } from '../constants';
+import { FIGHTER_H, FIGHTER_W, HEALTH_MULT, ULT_COOLDOWN } from '../constants';
+
+/** Ash's partner ultimate recharge (s): 5.5 base, times the shared ultimate multiplier. Starts empty each round. */
+export const PARTNER_ULT_CD = ULT_COOLDOWN;
 
 export const POKEMON_PARTNERS = ['charmander', 'squirtle', 'bulbasaur', 'pikachu', 'froakie', 'treecko', 'riolu', 'gible'] as const;
 export type PokemonSpecies = (typeof POKEMON_PARTNERS)[number];
@@ -161,7 +164,7 @@ export function pokemonStage(species: PokemonSpecies, stage: number) {
   const flies = level >= (line.flightStage ?? Infinity);
   const damageTier = level === maxStage ? 3 : level;
   return {
-    name: line.names[level], width, height, hp: line.hp[level] * HEALTH_MULT, shot: line.shot[level],
+    name: line.names[level], width, height, hp: Math.round(line.hp[level] * HEALTH_MULT * 0.5), shot: line.shot[level],
     dash: line.dash[level], ultimate: line.ultimate[level], element: line.element, maxStage,
     flies, damageTier, trainerBonusHp: 0,
     // The ordinary final evolution precedes the Mega or Bond stage.
@@ -178,7 +181,7 @@ export function pokemonEvolutionTime(species: PokemonSpecies, stage: number, pre
 export function createTrainer(species: PokemonSpecies, stage = 0, reserves?: readonly PokemonSpecies[]): TrainerState {
   const team = pokemonTeam(reserves, species).map(species => ({
     species, slot: -1, stage: Math.max(0, Math.min(pokemonStage(species, 0).maxStage, Math.floor(stage))),
-    cooldown: 0, shotCd: 0, dashCd: 0, ultimateCd: 0,
+    cooldown: 0, shotCd: 0, dashCd: 0, ultimateCd: PARTNER_ULT_CD,
   }));
   return { ...team[0], team, pending: '', active: -1, blockHeld: 0, attackHeld: 0, mounted: false };
 }

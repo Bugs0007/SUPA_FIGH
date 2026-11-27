@@ -235,6 +235,7 @@ describe('blocking (hold BLOCK)', () => {
   it('a perfect block (right as the guard comes up) costs nothing and staggers the attacker', () => {
     const w = duel();
     const [a, b] = w.fighters;
+    w.rng.chance = () => true; // the parry is a 50% luck roll (BLOCK.parryChance): force it
     // B presses BLOCK out of reach, is put in front of A right away, and A's jab connects 3 ticks after its press:
     // inside the 0.12 s window
     b.x = b.px = 150;
@@ -383,7 +384,7 @@ describe('blocking (hold BLOCK)', () => {
         longest = Math.max(longest, run[i]);
       });
     }
-    expect(blocks / (n * 60 * 40)).toBeLessThan(0.05);
+    expect(blocks / (n * 60 * 40)).toBeLessThan(0.08); // (a failed parry is an ordinary block now: BLOCK.parryChance)
     expect(longest * DT).toBeLessThanOrEqual(BOT_FIGHT.guardMax + BLOCK.stunMax + 0.1);
   });
 });

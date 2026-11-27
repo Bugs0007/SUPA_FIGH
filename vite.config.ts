@@ -1,5 +1,6 @@
 /// <reference types="vitest" />
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { defineConfig, loadEnv } from 'vite';
 import { clipsDevServer } from './scripts/shorts/devServer';
 
@@ -22,6 +23,12 @@ export default defineConfig(({ mode }) => ({
     target: 'es2020',
     chunkSizeWarningLimit: 2000,
     rollupOptions: {
+      // multi-page: the game (index.html) and the admin dashboard (admin.html, src/admin) are separate entries,
+      // so the admin code and @supabase/supabase-js never land in the game chunks
+      input: {
+        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        admin: fileURLToPath(new URL('./admin.html', import.meta.url)),
+      },
       // the engine changes rarely: its own chunk stays cached across game updates
       output: { manualChunks: { phaser: ['phaser'] } },
     },

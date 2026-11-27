@@ -2,15 +2,16 @@ import { formLevel } from './formLevel';
 import Phaser from 'phaser';
 import type { Appearance } from '../art/appearance';
 import { Art } from '../art';
-import { ARM_GUARD, ARM_LENGTHS, armFrame, BF, FRAME_META, HEAD, type FighterTextures } from '../art/fighterArt';
+import { ARM_GUARD, ARM_LENGTHS, armFrame, BF, FRAME_META, HEAD, JIREN_FRAME_META, type FighterTextures } from '../art/fighterArt';
+import { jirenPose } from './JirenPose';
 import { bleachBlade } from '../art/bleachArt';
 import { formCount, formLook } from '../art/heroArt';
 import { animFor, EXTERNAL_SHEETS, sheetFrame, type ExternalSheetDef } from '../art/externalSheets';
 import { ARM_LONG, ARM_SHORT, FIGHTER_CROUCH_H, ROLL_TIME } from '../sim/constants';
 import { SLOT, weaponDef } from '../sim/data/weapons';
 import { activeWeapon, type Fighter } from '../sim/fighter';
-import { baseAbility, formLayers, usesAmaterasu } from '../sim/hero';
-import { heroDef, CLONE_SLINGSHOT, DRAGON_FIST, FORM_COMBO, JET_BAZOOKA } from '../sim/data/heroes';
+import { baseAbility, formLayers, powerUpReady, usesAmaterasu } from '../sim/hero';
+import { heroDef, AIR_LAUNCH, CLONE_SLINGSHOT, DRAGON_FIST, FORM_COMBO, JET_BAZOOKA } from '../sim/data/heroes';
 import type { PokemonState } from '../sim/data/pokemon';
 import { blackCloverSwordArm } from './BlackCloverAbilityArt';
 import { bleachBladeAngle } from './BleachAbilityArt';
@@ -18,6 +19,8 @@ import { onePiecePose } from './OnePieceAbilityArt';
 import { nonSwordRosterSpecialPose } from './RosterSpecialArt';
 import { paintSwordScabbard, paintSwordWake, rosterSwordPose, swordPivotOffset, swordPose, swordSwing, type SwordPose } from './SwordMotion';
 import { transformationPose, transformationTiming } from './TransformationArt';
+import { bakeDamaged } from '../art/battleDamage';
+import { damageLevel } from './damageLook';
 
 /** Rig pivot: body center, this many px above the feet. */
 const RIG_Y = 11;
@@ -25,7 +28,16 @@ const ARM_FRAME_SIZE = 17;
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
-function tintTransform(img: Phaser.GameObjects.Image, color: number, flash: number): void {
+/** Naruto being swung round by a clone: elapsed time on the slingshot windup scale, or -1 when he is not swung. */
+export function narutoSwingTime(f: Fighter): number {
+  if (f.hero !== 'naruto' || f.state !== 'special') return -1;
+  if (f.specialKind === 'formCombo') return f.stateTime < CLONE_SLINGSHOT.windup ? f.stateTime : -1;
+  if (f.specialKind === 'airLaunch' && f.charge === 0) return Math.min(f.stateTime / AIR_LAUNCH.naruto.swing, 0.999) * CLONE_SLINGSHOT.windup;
+  return -1;
+}
+
+function tintTransform(
+img: Phaser.GameObjects.Image, color: number, flash: number): void {
   if (flash > 0.8) {
     img.setTintFill(color);
     return;
@@ -87,6 +99,8 @@ export class FighterView {
   /** chaos modifier: 2x heads */
   bigHead = false;
   readonly tag: Phaser.GameObjects.BitmapText;
+  /** flashing "POWER UP!" above the name tag while the BLOCK + PUNCH power-up is ready */
+  private readonly puTag: Phaser.GameObjects.BitmapText;
   private runPhase = 0;
   private climbPhase = 0;
   private squash = 0;
@@ -95,6 +109,10 @@ export class FighterView {
   private belly = 0;
   private bellyV = 0;
   private lastStun = 0;
+  /** Luffy's rubber bounce pose: seconds left (squash/stretch wobble of the whole body) */
+  private boingT = 0;
+  private boingDur = 0.32;
+  private boingAmp = 1;
   private flash = 0;
   private lieAmount = 0;
   /** displayed arm angles (eased toward the pose's targets during locomotion) */
@@ -159,6 +177,7 @@ export class FighterView {
     this.root.add(this.rig);
     this.root.setDepth(40);
     this.tag = scene.add.bitmapText(fighter.x, fighter.y - 35, 'smo', label.toUpperCase()).setOrigin(0.5, 1).setTint(color).setDepth(70);
+    this.puTag = scene.add.bitmapText(fighter.x, fighter.y - 44, 'smo', 'POWER UP!').setOrigin(0.5, 1).setTint(color).setDepth(71).setVisible(false);
     // ghost: a translucent, tinted copy of the body + head (Brawl, after death)
     this.ghostImg = scene.add.container(0, 0).setDepth(64).setVisible(false).setAlpha(0.5);
     this.ghostImg.add(scene.add.image(0, 0, tex.body, BF.FALL).setOrigin(0.5, 1).setTint(0xb0e0ff));
@@ -194,11 +213,32 @@ export class FighterView {
     else img.clearTint();
     this.root.setAlpha(f.alive && f.invuln > 0 && f.state !== 'roll' && Math.floor(time * 20) % 2 === 0 ? 0.45 : 1);
     this.tag.setVisible(f.alive).setPosition(Math.round(x), Math.round(y - 35 - formLayers(f) * 3));
+    this.updatePuTag(x, y, time);
+  }
+
+  /** "POWER UP!" tag: above the name tag (the health bar sits below it), blinking between the team colour and white. */
+  private updatePuTag(x: number, y: number, time: number): void {
+    const f = this.fighter;
+    const on = powerUpReady(f) && f.state !== 'special';
+    this.puTag.setVisible(on);
+    if (!on) return;
+    this.puTag.setPosition(Math.round(x), Math.round(y - 44 - formLayers(f) * 3));
+    this.puTag.setTint(Math.floor(time * 6) % 2 === 0 ? this.color : 0xffffff);
   }
 
   /** the transformed (powered) textures are on screen (tests / debug) */
   get showsPowered(): boolean {
-    return this.curTex !== this.tex;
+    return this.curTex !== this.tex && this.curTex !== this.dmgTex[0] && this.curTex !== this.dmgTex[1];
+  }
+
+  /** battle-damaged base textures (below 30% / 15% hp), baked on first use */
+  private dmgTex: (FighterTextures | undefined)[] = [];
+
+  /** the base textures, battle-damaged when the fighter is low on hp (src/art/battleDamage.ts) */
+  private baseTex(): FighterTextures {
+    const lv = damageLevel(this.fighter);
+    if (!lv || this.sheet) return this.tex;
+    return (this.dmgTex[lv - 1] ??= bakeDamaged(this.root.scene, this.look, lv));
   }
 
   /** textures for a form level (0 / out of range = the base look) */
@@ -267,6 +307,13 @@ export class FighterView {
     return this.belly;
   }
 
+  /** Big rubber stretch pose for about 0.32 s (a shot was thrown back) */
+  boing(big = false): void {
+    this.boingDur = big ? 0.65 : 0.32;
+    this.boingAmp = big ? 2.1 : 1;
+    this.boingT = this.boingDur;
+  }
+
   /** a shot thrown back (or a blocked hit) sets the Gear Fourth tummy bouncing */
   kickBelly(strength: number): void {
     if (this.puff > 0.3) this.bellyV += strength;
@@ -304,7 +351,9 @@ export class FighterView {
   destroy(): void {
     this.root.destroy();
     this.tag.destroy();
+    this.puTag.destroy();
     this.ghostImg.destroy();
+
   }
 
   private updateGhost(time: number): void {
@@ -331,6 +380,7 @@ export class FighterView {
       this.xform = null;
       this.root.setVisible(false);
       this.tag.setVisible(false);
+      this.puTag.setVisible(false);
       return;
     }
     const x = lerp(f.px, f.x, alpha);
@@ -472,6 +522,14 @@ export class FighterView {
             frame = Math.floor(ph) % 2 === 0 ? BF.IDLE0 : BF.IDLE1;
             front = 1.38 + Math.sin(ph * Math.PI) * 0.06;
             back = 1.7 + Math.sin(ph * Math.PI + 0.5) * 0.06;
+            const hurt = damageLevel(f);
+            if (hurt) {
+              // battle damage: a hunched stance, arms hanging low, a heavier breathing bob
+              leanTarget = 0.05 + 0.04 * hurt;
+              front += 0.18;
+              back += 0.1;
+              bob = Math.round((Math.sin(time * (3.2 + hurt) + f.id) + 1) * 0.5 * hurt);
+            }
           }
         } else if (f.wallSlide !== 0) {
           frame = BF.FALL;
@@ -683,7 +741,30 @@ export class FighterView {
           }
           break;
         }
-        if(kind==='formCombo'&&f.hero==='luffy'){
+        if(kind==='airLaunch'){
+          // Naruto: swung by a clone, flies like the slingshot, then punches; Sasuke: palm out (Almighty Push)
+          smoothArms=false;leanTarget=0;
+          if(f.hero==='sasuke'){
+            if(f.charge===2){frame=f.airHits%2?BF.CROSS:BF.PUNCH;front=-.1;back=2.2;backLen=0;leanTarget=.12;}
+            else{frame=BF.AIM;front=0;back=2.3;backLen=0;leanTarget=-.08;}
+          }else if(f.hero==='luffy'&&f.charge<2){
+            // Gum-Gum uppercut, then the arm latches on and reels him up (the arm itself is drawn by HeroFx.stretchLimb)
+            frame=f.charge===0?BF.CROSS:BF.STRETCH;front=f.charge===0?-1.1:-.3;back=2.2;backLen=0;leanTarget=.12;
+            if(f.charge===1)rigRot=Math.max(-.5,Math.min(.5,Math.atan2(f.vy,Math.abs(f.vx))*.3));
+          }else if(f.hero==='goku'&&f.charge!==2){
+            // a rising knee, Instant Transmission (a crouch), then the arrival
+            frame=f.charge===0?BF.KICK:f.charge===1?BF.WINDUP:BF.AIM;front=f.charge===1?-1.38:-.2;back=2.2;backLen=0;leanTarget=f.charge===0?.1:0;
+          }else if(f.charge===0){
+            frame=BF.STRETCH;rigRot=Math.PI/2;front=Math.PI/2;back=1.9;
+          }else if(f.charge===1){
+
+            frame=BF.STRETCH;rigRot=Math.PI/2+Math.atan2(f.vy,f.vx*f.facing);front=-Math.PI/2;back=-Math.PI/2+.12;
+          }else{
+            const last=f.airHits>=AIR_LAUNCH.naruto.hits.length;
+            frame=last?BF.KICK:f.airHits%2?BF.CROSS:BF.PUNCH;
+            front=-.1;back=2.2;backLen=0;leanTarget=.12;
+          }
+        } else if(kind==='formCombo'&&f.hero==='luffy'){
           const pre=Math.min(1,f.stateTime/JET_BAZOOKA.windup),released=f.stateTime>=JET_BAZOOKA.windup;
           hideArms=true;smoothArms=false;leanTarget=0;
           if(f.jetMode==='kick'){
@@ -1023,6 +1104,21 @@ export class FighterView {
       showWeapon = false;
     }
 
+    // Jiren's own stoic poses (JirenPose.ts): planted feet, arms at his sides, palm thrusts
+    const jp = f.hero === 'jiren' && !hideArms ? jirenPose(f, time) : null;
+    if (jp) {
+      frame = jp.frame;
+      front = jp.front;
+      back = jp.back;
+      frontLen = jp.frontLen;
+      backLen = jp.backLen;
+      leanTarget = jp.lean;
+      rigLift = jp.lift ?? rigLift;
+      if (jp.head !== undefined) headFrame = jp.head;
+      guardArms = false;
+      bob = 0;
+      smoothArms = f.state === 'normal';
+    }
     // ease arm swings between locomotion poses (attacks and aiming stay snappy)
     if (smoothArms) {
       const k = Math.min(1, dt * 22);
@@ -1037,8 +1133,9 @@ export class FighterView {
 
     // ---- apply
     if (f.hero === 'luffy' && formLevel(f) === 3 && f.grounded && f.state === 'normal' && speed < 15) bob = -Math.round((Math.sin(time * 6) + 1) * 1.5);
-    const want = this.texFor(this.shownLevel);
+    const want = this.shownLevel > 0 ? this.texFor(this.shownLevel) : this.baseTex();
     if (want !== this.curTex) {
+
       this.curTex = want;
       this.body.setTexture(want.body);
       this.head.setTexture(want.head);
@@ -1059,8 +1156,9 @@ export class FighterView {
       const pre=f.stateTime/JET_BAZOOKA.windup;
       this.root.setPosition(x-f.facing*Math.sin(pre*Math.PI/2)*7,y+Math.sin(pre*Math.PI)*2);
     }
-    if(f.hero==='naruto'&&f.state==='special'&&f.specialKind==='formCombo'&&f.stateTime<CLONE_SLINGSHOT.windup){
-      const a=f.stateTime/CLONE_SLINGSHOT.windup*Math.PI*2*CLONE_SLINGSHOT.turns;
+    const swingTime=narutoSwingTime(f);
+    if(swingTime>=0){
+      const a=swingTime/CLONE_SLINGSHOT.windup*Math.PI*2*CLONE_SLINGSHOT.turns;
       this.root.setPosition(x+f.facing*Math.cos(a)*CLONE_SLINGSHOT.swingRadius,y+Math.sin(a)*4);
     }
     this.squash *= Math.pow(0.001, dt * 6);
@@ -1075,8 +1173,19 @@ export class FighterView {
     this.belly += this.bellyV * sdt;
     if (!balloon && this.puff < 0.01) this.puff = this.belly = this.bellyV = 0;
     this.root.setScale(f.facing * (1 + sq * 0.6) * (1 - this.turnT * 0.35) * (1 + this.puff * 0.08 + this.belly * 0.1), (1 - sq) * (1 + this.puff * 0.04 - this.belly * 0.08));
-    if(f.hero==='naruto'&&f.state==='special'&&f.specialKind==='formCombo'&&f.stateTime<CLONE_SLINGSHOT.windup){
-      const turn=Math.sin(f.stateTime/CLONE_SLINGSHOT.windup*Math.PI*2*CLONE_SLINGSHOT.turns);
+    if (this.boingT > 0) {
+      // wide and flat, then tall and thin, damped: the body bulges like a rubber ball
+      this.boingT = Math.max(0, this.boingT - dt);
+      const p = this.boingT / this.boingDur;
+      const wob = Math.sin((1 - p) * Math.PI * 3.2) * Math.pow(p, 0.6);
+      this.root.scaleX *= 1 + 0.5 * wob * this.boingAmp;
+      this.root.scaleY *= Math.max(0.3, 1 - 0.4 * wob * this.boingAmp);
+
+    }
+    if(swingTime>=0){
+      const turn=Math.sin(
+swingTime/CLONE_SLINGSHOT.windup*Math.PI*2*CLONE_SLINGSHOT.turns);
+
       this.root.scaleX*= (turn>=0?1:-1)*(.55+.45*Math.abs(turn));
     }
     // on a wall the body lies along it: pull the rig off the wall so the feet touch it, not the middle
@@ -1086,7 +1195,7 @@ export class FighterView {
     else this.lean += (leanTarget - this.lean) * Math.min(1, dt * 14);
     this.rig.setRotation(rigRot + this.lean);
 
-    const meta = FRAME_META[frame];
+    const meta = ((f.skinHero || f.hero) === 'jiren' ? JIREN_FRAME_META : FRAME_META)[frame];
     this.body.setFrame(frame);
     if (frame === BF.ROLL) {
       this.body.setOrigin(0.5, 25 / 32);
@@ -1132,8 +1241,8 @@ export class FighterView {
       } else {
         if (this.frontArm.isCropped) this.frontArm.setCrop();
         if (this.backArm.isCropped) this.backArm.setCrop();
-        this.frontArm.setPosition(sx, sy).setRotation(0).setScale(1, frontArmYScale).setFrame(guardArms ? ARM_GUARD : armFrame(front, frontLen));
-        this.backArm.setPosition(bsx, bsy).setRotation(0).setScale(1).setFrame(guardArms ? ARM_GUARD + 1 : armFrame(back, backLen));
+        this.frontArm.setPosition(sx, sy).setRotation(0).setScale(1, frontArmYScale).setFrame(guardArms ? ARM_GUARD : jp?.frontArm ?? armFrame(front, frontLen));
+        this.backArm.setPosition(bsx, bsy).setRotation(0).setScale(1).setFrame(guardArms ? ARM_GUARD + 1 : jp?.backArm ?? armFrame(back, backLen));
       }
     }
     this.gripX = pose?.front.x ?? (guardArms ? sx + 5 : sx + Math.cos(front) * armLength);
@@ -1195,5 +1304,6 @@ export class FighterView {
 
     this.tag.setVisible(f.alive);
     this.tag.setPosition(Math.round(x), Math.round(y - 35 - formLayers(f) * 3));
+    this.updatePuTag(x, y, time);
   }
 }

@@ -6,6 +6,8 @@ import { hash2, PixelCanvas } from './canvas';
 import { mix, P, shade } from './palette';
 import { ARENA_COLORS } from './arenaArt';
 import { VALLEY_TILES } from './valleyArt';
+import { CELESTIAL_TILES } from './celestialArt';
+import { paintVoidChunk, paintVoidStone } from './voidArt';
 
 // Autotiled tileset: one row per tile kind, 16 variants per row indexed by a 4-bit neighbor mask
 // (1 = up, 2 = right, 4 = down, 8 = left: set when that neighbor "connects").
@@ -45,6 +47,8 @@ export const THEMES: Record<string, ThemeColors> = {
   neon: { back:'#252340',backSeam:'#181a31',sky0:'#12152f',sky1:'#543474' },
   dojo: { back: '#5a3a26', backSeam: '#462c1c', sky0: '#2a1a3a', sky1: '#f0a060' },
   museum: { back: '#5e5852', backSeam: '#4c4640', sky0: '#060a1a', sky1: '#2a3458' },
+  celestial: { back: '#8d82a0', backSeam: '#5b4f73', sky0: '#1c1450', sky1: '#e8805e' },
+  void: { back: '#1a1830', backSeam: '#12101e', sky0: '#020106', sky1: '#120a2e' },
 };
 
 type Painter = (pc: PixelCanvas, ox: number, oy: number, mask: number, seed: number) => void;
@@ -272,6 +276,10 @@ const marbleFloor: Painter = (pc, ox, oy, m, seed) => {
 const THEME_PAINTERS: Record<string, Record<number, Painter>> = {
   dojo: { [TK.CONCRETE]: dojoFloor },
   museum: { [TK.CONCRETE]: marbleFloor },
+  void: {
+    [TK.CONCRETE]: (pc, ox, oy, m, seed) => paintVoidStone(pc, ox, oy, up(m), right(m), down(m), left(m), seed),
+    [TK.PLAT_WOOD]: (pc, ox, oy, m, seed) => paintVoidChunk(pc, ox, oy, left(m), right(m), seed),
+  },
 };
 
 const PAINTERS: Record<number, Painter> = {
@@ -591,7 +599,8 @@ export function bakeTiles(scene: Phaser.Scene, theme: string): string {
     for (let mask = 0; mask < 16; mask++) {
       const ox = mask * TILE;
       const oy = kind * TILE;
-      const own = theme === 'valley' ? VALLEY_TILES[kind] : undefined;
+      const own = theme === 'valley' ? VALLEY_TILES[kind] : theme === 'celestial' ? CELESTIAL_TILES[kind] : undefined;
+
       if (own) {
         own(pc, ox, oy, mask, kind * 31 + mask); // the valley paints its stone in the scenery (valleyArt.ts)
         continue;

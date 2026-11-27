@@ -1,5 +1,6 @@
+import { snapSpawn } from './spawnSpot';
 import { applyHit, teamKey } from './combat';
-import { DT, RESPAWN_PROTECTION, SUDDEN_DEATH_DPS, TILE } from './constants';
+import { CRASH, DT, RESPAWN_PROTECTION, SUDDEN_DEATH_DPS, TILE } from './constants';
 import { freshAmmo, spawnableWeapons, stacks, weaponDef } from './data/weapons';
 import { spawnFire, updateBurning, updateFire, type BurningTile, type FirePatch } from './fire';
 import type { SimEvent } from './events';
@@ -20,6 +21,7 @@ import { TileMap } from './map/tilemap';
 import { TK } from './map/tiles';
 import { initBullet, newBullet, updateBullets, type Bullet, type BulletSpawn } from './projectile';
 import { resolveClashes } from './clash';
+import { updateTeamUlt, type TeamCombo } from './teamUlt';
 import { Rng } from './rng';
 
 export interface WorldSettings {
@@ -79,9 +81,13 @@ export class World {
   readonly hasClones: boolean;
   /** wooden tiles on fire, keyed by tile index */
   burningTiles = new Map<number, BurningTile>();
+  /** platform tiles smashed by crashing fighters: they come back when `t` (s) runs out */
+  crashed: { tx: number; ty: number; kind: number; t: number }[] = [];
   /** seconds of Bullet Time left (the world runs slow; the owner gets two updates per tick) */
   bulletTime = 0;
   bulletTimeOwner = -1;
+  /** the team combo ultimate in progress (sim/teamUlt.ts) */
+  combo: TeamCombo | null = null;
   /** 0 = off, 1 = everyone revealed (bots know all positions), 2 = + HP drain */
   suddenDeath = 0;
   /** mode objective area bots should go to (King of the Hill), px rect */
@@ -126,11 +132,12 @@ export class World {
     this.specs = [...specs, ...slots];
     this.hasClones = slots.some(s => !s.companion);
 
-    const pts = this.rng.shuffle([...this.parsed.spawns]);
+    const pts = this.def.orderedSpawns ? [...this.parsed.spawns] : this.rng.shuffle([...this.parsed.spawns]);
     if (pts.length === 0) pts.push({ x: this.map.pxW / 2, y: TILE * 2 });
     specs.forEach((s, i) => {
-      const p = pts[i % pts.length];
-      const jitter = i >= pts.length ? this.rng.range(-6, 6) : 0;
+      const custom = s.spawnAt ? snapSpawn(this.map, s.spawnAt.x, s.spawnAt.y) : null;
+      const p = custom ?? pts[i % pts.length];
+      const jitter = !custom && i >= pts.length ? this.rng.range(-6, 6) : 0;
       const f = createFighter(i, s, p.x + jitter, p.y);
       f.facing = p.x < this.map.pxW / 2 ? 1 : -1;
       f.grounded = true;
@@ -181,6 +188,7 @@ export class World {
       rng: this.rng.state,
       bulletTime: this.bulletTime,
       bulletTimeOwner: this.bulletTimeOwner,
+      combo: clonePlain(this.combo),
       suddenDeath: this.suddenDeath,
       objective: clonePlain(this.objective),
       drainAcc: this.drainAcc,
@@ -195,6 +203,7 @@ export class World {
       props: this.props.map(withoutDef),
       fires: clonePlain(this.fires),
       burning: [...this.burningTiles].map(([k, t]) => [k, clonePlain(t)]),
+      crashed: clonePlain(this.crashed),
       tiles: Array.from(this.map.tiles),
       gimmicks: {
         movers: g.movers.map(withoutDef),
@@ -222,6 +231,7 @@ export class World {
     this.rng.state = c.rng;
     this.bulletTime = c.bulletTime;
     this.bulletTimeOwner = c.bulletTimeOwner;
+    this.combo = c.combo ?? null;
     this.suddenDeath = c.suddenDeath;
     this.objective = c.objective;
     this.drainAcc = c.drainAcc;
@@ -245,6 +255,7 @@ export class World {
     this.props = c.props.map((p) => ({ ...p, def: PROPS[p.type] }));
     this.fires = c.fires;
     this.burningTiles = new Map(c.burning);
+    this.crashed = c.crashed ?? [];
     this.map.tiles.set(c.tiles);
     this.map.changes.length = 0;
     const g = this.gimmicks;
@@ -262,6 +273,7 @@ export class World {
     this.tick++;
     this.time = this.tick * DT;
     updateGimmicks(this);
+    if (this.crashed.length > 0) this.updateCrashed();
     if (this.hasClones) this.updateCloneLinks();
     for (let i = 0; i < this.fighters.length; i++) {
       const f = this.fighters[i];
@@ -282,6 +294,7 @@ export class World {
     }
     // Rasengan / Chidori orbs that met this tick: settled once everyone has moved (order-independent)
     resolveOrbClashes(this);
+    if (this.combo) updateTeamUlt(this);
     if (this.bulletTime > 0) this.bulletTime = Math.max(0, this.bulletTime - DT);
     if (this.suddenDeath >= 2) this.drain();
     if (this.mods.has('firestorm')) this.fireStorm();
@@ -586,6 +599,36 @@ export class World {
     if (kind === TK.EMPTY) return;
     this.map.set(tx, ty, TK.EMPTY);
     this.emit({ t: 'tileBreak', tx, ty, kind });
+  }
+
+  /** A fighter crashes through the one-way platform at (tx, ty): it and its neighbours break and come back later. Returns how many broke. */
+  crashPlatform(tx: number, ty: number): number {
+    const secs = this.def.fastRegenRows?.includes(ty) ? CRASH.regenFast : CRASH.regen;
+    let n = 0;
+    for (let x = tx - CRASH.halfWidth; x <= tx + CRASH.halfWidth; x++) {
+      if (!this.map.isOneWay(x, ty)) continue;
+      this.crashed.push({ tx: x, ty, kind: this.map.get(x, ty), t: secs });
+      this.map.set(x, ty, TK.EMPTY);
+      n++;
+    }
+    return n;
+  }
+
+  /** Smashed platforms come back once their time is up (and nobody is standing in the tile). */
+  private updateCrashed(): void {
+    for (let i = this.crashed.length - 1; i >= 0; i--) {
+      const c = this.crashed[i];
+      c.t -= DT;
+      if (c.t > 0) continue;
+      const x0 = c.tx * TILE, y0 = c.ty * TILE;
+      if (this.fighters.some((f) => f.alive && !f.gone && f.x + f.w / 2 > x0 && f.x - f.w / 2 < x0 + TILE && f.y > y0 && f.y - f.h < y0 + TILE)) {
+        c.t = 0.5;
+        continue;
+      }
+      this.crashed.splice(i, 1);
+      this.map.set(c.tx, c.ty, c.kind);
+      this.emit({ t: 'tileRestore', tx: c.tx, ty: c.ty, kind: c.kind });
+    }
   }
 
   /** Break any grab this fighter is part of (as grabber or victim). */

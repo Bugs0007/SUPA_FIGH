@@ -39,7 +39,13 @@ export const SOUNDS: Record<string, SfxDef> = {
     { wave: 'sine', freq: 620, slide: 2.4, decay: 0.16, vibDepth: 0.05, vibSpeed: 22, volume: 0.28 },
     { wave: 'noise', freq: 3600, highpass: 0.5, decay: 0.05, volume: 0.14 },
   ],
+  boing: [
+    { wave: 'sine', freq: 180, slide: 5, decay: 0.34, punch: 0.5, vibDepth: 0.12, vibSpeed: 16, volume: 0.6 },
+    { wave: 'triangle', freq: 330, slide: 3.4, decay: 0.3, delay: 0.03, vibDepth: 0.1, vibSpeed: 24, volume: 0.35 },
+    { wave: 'noise', freq: 2800, highpass: 0.5, decay: 0.05, volume: 0.16 },
+  ],
   guardBreak: [
+
     { wave: 'noise', freq: 1200, slide: -1.5, punch: 0.8, decay: 0.35, lowpass: 0.6, volume: 0.6 },
     { wave: 'noise', freq: 5000, highpass: 0.6, decay: 0.3, tremolo: 30, delay: 0.02, volume: 0.28 },
     { wave: 'sine', freq: 210, slide: -2.5, decay: 0.25, volume: 0.6 },
@@ -85,6 +91,11 @@ export const SOUNDS: Record<string, SfxDef> = {
   thud: [
     { wave: 'sine', freq: 110, slide: -2, decay: 0.14, volume: 0.6 },
     { wave: 'noise', freq: 400, decay: 0.08, lowpass: 0.3, volume: 0.3 },
+  ],
+  crash: [
+    { wave: 'noise', freq: 700, slide: -1.5, decay: 0.28, lowpass: 0.45, punch: 0.8, volume: 0.6 },
+    { wave: 'noise', freq: 1800, delay: 0.03, decay: 0.12, lowpass: 0.7, volume: 0.35 },
+    { wave: 'sine', freq: 90, slide: -1.2, decay: 0.22, volume: 0.6 },
   ],
   splat: [
     { wave: 'noise', freq: 600, slide: -2, decay: 0.16, lowpass: 0.35, volume: 0.5 },
@@ -181,6 +192,94 @@ export const SOUNDS: Record<string, SfxDef> = {
     { wave: 'square', freq: 880, arpMul: 1.5, arpTime: 0.07, sustain: 0.1, decay: 0.2, duty: 0.3, volume: 0.12, delay: 0.25 },
   ],
   powerEnd: [{ wave: 'square', freq: 700, slide: -2.5, decay: 0.25, duty: 0.3, volume: 0.14 }],
+  // power-up: a rising charge during the windup, then a deep blast with a bright ring
+  powerCharge: [
+    { wave: 'saw', freq: 90, slide: 4, attack: 0.1, sustain: 0.5, decay: 0.2, volume: 0.22, vibDepth: 0.08, vibSpeed: 22 },
+    { wave: 'square', freq: 440, arpMul: 1.5, arpTime: 0.08, sustain: 0.5, decay: 0.2, duty: 0.3, volume: 0.1, delay: 0.1 },
+  ],
+  // per-hero power-up transformations (render/PowerUpFx.ts): a charge during the 0.8 s windup, a burst on the reveal
+  puNarutoCharge: [
+    { wave: 'noise', freq: 900, slide: 2, attack: 0.3, sustain: 0.35, decay: 0.2, lowpass: 0.4, volume: 0.24, tremolo: 14 },
+    { wave: 'saw', freq: 110, slide: 2.6, attack: 0.2, sustain: 0.45, decay: 0.2, volume: 0.18, vibDepth: 0.1, vibSpeed: 12 },
+    { wave: 'square', freq: 520, arpMul: 1.5, arpTime: 0.1, sustain: 0.3, decay: 0.2, duty: 0.25, volume: 0.07, delay: 0.35 },
+  ],
+  puNarutoBurst: [
+    { wave: 'noise', freq: 700, slide: -1, attack: 0.005, sustain: 0.1, decay: 0.5, lowpass: 0.45, volume: 0.45 },
+    { wave: 'saw', freq: 190, slide: -1.2, attack: 0.01, sustain: 0.12, decay: 0.35, volume: 0.2, vibDepth: 0.15, vibSpeed: 30 },
+    { wave: 'sine', freq: 120, slide: -2, decay: 0.4, punch: 0.4, volume: 0.5 },
+  ],
+  puSasukeCharge: [
+    { wave: 'noise', freq: 6000, highpass: 0.8, attack: 0.05, sustain: 0.55, decay: 0.2, volume: 0.16, tremolo: 50 },
+    { wave: 'saw', freq: 70, slide: 2, attack: 0.3, sustain: 0.4, decay: 0.2, volume: 0.18 },
+    ...Array.from({ length: 8 }, (_, i) => ({ wave: 'sine' as const, freq: 2300 + (i % 4) * 380, slide: 7, attack: 0.002, sustain: 0.01, decay: 0.03, delay: 0.3 + i * 0.05, volume: 0.1 })),
+  ],
+  puSasukeBurst: [
+    { wave: 'noise', freq: 5000, highpass: 0.6, decay: 0.3, volume: 0.3 },
+    { wave: 'sine', freq: 90, slide: -2, decay: 0.45, punch: 0.4, volume: 0.5 },
+    { wave: 'square', freq: 1500, slide: -2, decay: 0.12, duty: 0.3, volume: 0.1 },
+    { wave: 'sine', freq: 1900, decay: 0.25, delay: 0.02, volume: 0.1 },
+  ],
+  puLuffyCharge: [
+    { wave: 'noise', freq: 3000, highpass: 0.5, attack: 0.1, sustain: 0.5, decay: 0.2, volume: 0.17 },
+    { wave: 'sine', freq: 200, slide: 3, decay: 0.25, vibDepth: 0.2, vibSpeed: 12, volume: 0.3, delay: 0.3 },
+  ],
+  puLuffyBurst: [
+    { wave: 'sine', freq: 160, slide: 4, decay: 0.42, punch: 0.5, vibDepth: 0.15, vibSpeed: 14, volume: 0.55 },
+    { wave: 'noise', freq: 1500, lowpass: 0.4, decay: 0.35, volume: 0.35 },
+    { wave: 'triangle', freq: 400, slide: 2.5, decay: 0.3, delay: 0.05, vibDepth: 0.1, vibSpeed: 20, volume: 0.25 },
+  ],
+  // Ultra Instinct dodge: a soft airy whoosh; Ichigo's Shunpo: a sharp cut
+  uiWhoosh: [
+    { wave: 'noise', freq: 2600, slide: -1.2, highpass: 0.3, attack: 0.03, sustain: 0.04, decay: 0.18, lowpass: 0.5, volume: 0.22 },
+    { wave: 'sine', freq: 1400, slide: 1.2, decay: 0.18, vibDepth: 0.03, vibSpeed: 18, volume: 0.06 },
+  ],
+  shunpo: [
+    { wave: 'noise', freq: 7000, slide: -3, highpass: 0.7, attack: 0.002, decay: 0.07, volume: 0.3 },
+    { wave: 'square', freq: 2400, slide: -4, decay: 0.05, duty: 0.2, volume: 0.06 },
+  ],
+  puIchigoCharge: [
+    { wave: 'saw', freq: 55, slide: 2.2, attack: 0.3, sustain: 0.45, decay: 0.2, volume: 0.22, vibDepth: 0.08, vibSpeed: 9 },
+    { wave: 'noise', freq: 500, slide: 1.5, attack: 0.25, sustain: 0.4, decay: 0.2, lowpass: 0.3, volume: 0.3, tremolo: 9 },
+  ],
+  puIchigoBurst: [
+    { wave: 'noise', freq: 900, slide: -1.2, decay: 0.55, lowpass: 0.45, volume: 0.5 },
+    { wave: 'saw', freq: 95, slide: -0.8, attack: 0.01, sustain: 0.1, decay: 0.45, volume: 0.25, vibDepth: 0.2, vibSpeed: 22 },
+    { wave: 'sine', freq: 70, slide: -1, decay: 0.45, punch: 0.5, volume: 0.55 },
+  ],
+  puUiCharge: [
+    { wave: 'sine', freq: 660, slide: 0.6, attack: 0.3, sustain: 0.4, decay: 0.2, volume: 0.12, vibDepth: 0.02, vibSpeed: 6 },
+    { wave: 'sine', freq: 990, slide: 0.6, attack: 0.35, sustain: 0.35, decay: 0.2, volume: 0.08, delay: 0.1 },
+    { wave: 'noise', freq: 3000, highpass: 0.6, attack: 0.3, sustain: 0.4, decay: 0.2, volume: 0.06 },
+  ],
+  puUiBurst: [
+    { wave: 'sine', freq: 1320, decay: 0.9, volume: 0.16, vibDepth: 0.01, vibSpeed: 5 },
+    { wave: 'sine', freq: 1980, decay: 0.7, delay: 0.04, volume: 0.1 },
+    { wave: 'noise', freq: 1600, slide: -1, decay: 0.4, lowpass: 0.4, volume: 0.25 },
+    { wave: 'sine', freq: 110, slide: -1, decay: 0.35, volume: 0.35 },
+  ],
+  // Gear Fifth: the drums of liberation
+
+  puDrum: [
+    { wave: 'sine', freq: 78, slide: -1, decay: 0.18, punch: 0.6, volume: 0.75 },
+    { wave: 'noise', freq: 400, lowpass: 0.3, decay: 0.06, volume: 0.3 },
+  ],
+  puGokuCharge: [
+    { wave: 'noise', freq: 200, lowpass: 0.2, attack: 0.2, sustain: 0.6, decay: 0.2, volume: 0.45, tremolo: 20 },
+    { wave: 'saw', freq: 60, slide: 2.5, attack: 0.3, sustain: 0.5, decay: 0.2, volume: 0.2, vibDepth: 0.05, vibSpeed: 30 },
+    { wave: 'square', freq: 330, slide: 1.5, attack: 0.4, sustain: 0.3, decay: 0.15, duty: 0.4, volume: 0.06 },
+  ],
+  puGokuBurst: [
+    { wave: 'noise', freq: 1100, slide: -1.5, decay: 0.6, lowpass: 0.5, volume: 0.5 },
+    { wave: 'sine', freq: 80, slide: -1, decay: 0.5, punch: 0.5, volume: 0.6 },
+    { wave: 'square', freq: 660, arpMul: 2, arpTime: 0.06, decay: 0.3, duty: 0.5, volume: 0.1, delay: 0.04 },
+  ],
+  powerBurst: [
+
+    { wave: 'noise', freq: 900, slide: -1.5, attack: 0.005, sustain: 0.05, decay: 0.4, lowpass: 0.5, volume: 0.4 },
+    { wave: 'sine', freq: 150, slide: -2, attack: 0.005, sustain: 0.05, decay: 0.35, volume: 0.45 },
+    { wave: 'square', freq: 1320, arpMul: 1.5, arpTime: 0.05, decay: 0.25, duty: 0.3, volume: 0.14, delay: 0.03 },
+  ],
+
   powerSpawn: [
     { wave: 'sine', freq: 900, slide: 1.5, sustain: 0.1, decay: 0.3, volume: 0.2, vibDepth: 0.05, vibSpeed: 20 },
     { wave: 'square', freq: 1800, decay: 0.05, duty: 0.2, volume: 0.1, delay: 0.15 },
@@ -251,7 +350,14 @@ export const SOUNDS: Record<string, SfxDef> = {
     { wave: 'square', freq: 660, sustain: 0.08, decay: 0.05, duty: 0.3, volume: 0.15, delay: 0.12 },
     { wave: 'square', freq: 880, sustain: 0.16, decay: 0.2, duty: 0.3, volume: 0.18, delay: 0.24 },
   ],
+  countTick: [{ wave: 'square', freq: 520, sustain: 0.06, decay: 0.08, duty: 0.4, volume: 0.2 }],
+  fightGo: [
+    { wave: 'square', freq: 330, slide: 1.5, sustain: 0.1, decay: 0.1, duty: 0.3, volume: 0.22 },
+    { wave: 'square', freq: 660, sustain: 0.2, decay: 0.25, duty: 0.3, volume: 0.22, delay: 0.05 },
+    { wave: 'noise', freq: 400, decay: 0.2, lowpass: 0.3, volume: 0.3 },
+  ],
   roundEnd: [
+
     { wave: 'square', freq: 880, sustain: 0.08, decay: 0.05, duty: 0.4, volume: 0.15 },
     { wave: 'square', freq: 660, sustain: 0.08, decay: 0.05, duty: 0.4, volume: 0.15, delay: 0.12 },
     { wave: 'square', freq: 990, sustain: 0.3, decay: 0.3, duty: 0.4, volume: 0.18, delay: 0.24 },

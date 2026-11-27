@@ -1,5 +1,6 @@
 import type Phaser from 'phaser';
 import { bake, paintRuns, Raster, type Baked } from '../art/pixelRaster';
+import { jirenPowerUpRelease, jirenPowerUpWindup } from './JirenFx';
 
 type Graphics = Phaser.GameObjects.Graphics;
 type Point = readonly [number, number];
@@ -16,6 +17,7 @@ const TIMINGS: Readonly<Partial<Record<string, Timing>>> = {
   luffy: { reveal: 0.26, duration: 1.08, brace: 0.21 },
   goku: { reveal: 0.25, duration: 0.94, brace: 0.18 },
   vegeta: { reveal: 0.22, duration: 0.88, brace: 0.13 },
+  jiren: { reveal: 0.24, duration: 0.94, brace: 0.14 },
   zoro: { reveal: 0.17, duration: 0.76, brace: 0.06 },
   sanji: { reveal: 0.16, duration: 0.83, brace: 0.11 },
   law: { reveal: 0.22, duration: 0.9, brace: 0.03 },
@@ -33,6 +35,7 @@ const FINAL_TIMINGS: Readonly<Partial<Record<string, Timing>>> = {
   luffy: { reveal: 0.45, duration: 1.44, brace: 0.26 },
   goku: { reveal: 0.37, duration: 1.34, brace: 0.24 },
   vegeta: { reveal: 0.39, duration: 1.29, brace: 0.19 },
+  jiren: { reveal: 0.38, duration: 1.3, brace: 0.2 },
   zoro: { reveal: 0.31, duration: 1.18, brace: 0.08 },
   sanji: { reveal: 0.26, duration: 1.15, brace: 0.13 },
   law: { reveal: 0.33, duration: 1.19, brace: 0.06 },
@@ -215,6 +218,11 @@ function drawFinalForm(
       }
       break;
     }
+    case 'jiren':
+      // Jiren stands still: the ground cracks, the aura rises, then one flat ring (JirenFx.ts)
+      if (release <= 0) jirenPowerUpWindup(back, front, null, cue.level, x, feet, charge, 0, age);
+      else jirenPowerUpRelease(back, front, cue.level, x, feet, release * 0.7, age);
+      break;
     case 'vegeta': {
       // Ki is held under pressure, then sheds the levitating chunks of ground all at once.
       const reach = 49 - charge * 29 + rise * 20;
@@ -509,6 +517,11 @@ export function drawTransformation(
       }
       break;
     }
+    case 'jiren':
+      // Jiren stands still: the ground cracks, the aura rises, then one flat ring (JirenFx.ts)
+      if (release <= 0) jirenPowerUpWindup(back, front, null, level, x, feet, charge, 0, age);
+      else jirenPowerUpRelease(back, front, level, x, feet, release * 0.7, age);
+      break;
     case 'vegeta': {
       // Angular ki locks inward while fragments rise off the floor.
       const reach = 35 - charge * 17 + spread * 17;

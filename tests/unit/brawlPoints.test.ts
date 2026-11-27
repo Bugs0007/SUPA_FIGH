@@ -6,7 +6,7 @@ import { spec } from './helpers';
 import { summonClones } from '../../src/sim/hero';
 
 function match(n=4,rounds=3,teams?:number[]) {
-  return new Match({mapId:'test',mode:'brawl',fighters:Array.from({length:n},(_,i)=>spec('P'+i,teams?.[i]??0)),roundsToWin:rounds,friendlyFire:false,weaponSpawnRate:0,seed:7});
+  return new Match({mapId:'test',mode:'brawl',fighters:Array.from({length:n},(_,i)=>spec('P'+i,teams?.[i]??0)),roundsToWin:rounds,friendlyFire:false,weaponSpawnRate:0,seed:7,countdown:false});
 }
 function eliminate(m:Match,...ids:number[]) {
   for(const id of ids){const f=m.world.fighters[id];f.alive=false;f.gone=true;f.hp=0;f.state='dead';}
@@ -44,7 +44,7 @@ it('a simultaneous wipe has no invented winner and awards equal points',()=>{
   expect(m.scores.get(100)).toBe(0);expect(m.scores.get(101)).toBe(0);
 });
 it('a clone still alive on its master death tick cannot improve the masters placement',()=>{
-  const m=new Match({mapId:'test',mode:'brawl',fighters:[{...spec('N'),hero:'naruto'},spec('B'),spec('C')],roundsToWin:3,friendlyFire:false,weaponSpawnRate:0,seed:7});
+  const m=new Match({mapId:'test',mode:'brawl',fighters:[{...spec('N'),hero:'naruto'},spec('B'),spec('C')],roundsToWin:3,friendlyFire:false,weaponSpawnRate:0,seed:7,countdown:false});
   const [naruto,other]=m.world.fighters;
   naruto.x=naruto.px=100;naruto.y=naruto.py=432;
   expect(summonClones(m.world,naruto)).toBeGreaterThan(0);
@@ -82,4 +82,24 @@ it('snapshot restore retains earlier eliminations and LAN mirrors receive placem
   expect(restored.roundPlacements).toEqual(m.roundPlacements);expect([...restored.scores]).toEqual([...m.scores]);
   const mirror=match();applyMatch(mirror,JSON.parse(JSON.stringify(encodeMatch(m))));
   expect(mirror.roundPlacements).toEqual(m.roundPlacements);expect([...mirror.scores]).toEqual([...m.scores]);
+});
+it('a double KO within the draw window (0.25 s) is a DRAW: no winner, no points for either side',()=>{
+  const m=match(2,3);
+  eliminate(m,0);
+  for(let i=0;i<10;i++)m.step([]); // 10 ticks = 0.17 s later
+  eliminate(m,1);
+  for(let i=0;i<200&&m.phase==='fight';i++)m.step([]);
+  expect(m.phase).toBe('roundEnd');
+  expect(m.roundWinner).toBeNull();
+  expect(m.scores.get(100)).toBe(0);expect(m.scores.get(101)).toBe(0);
+  expect(m.matchWinner).toBeNull();
+});
+it('a second KO after the draw window is a normal win for the one who fell last',()=>{
+  const m=match(2,3);
+  eliminate(m,0);
+  for(let i=0;i<30;i++)m.step([]); // 0.5 s later
+  eliminate(m,1);
+  for(let i=0;i<200&&m.phase==='fight';i++)m.step([]);
+  expect(m.roundWinner).toBe(101);
+  expect(m.scores.get(101)).toBe(1);expect(m.scores.get(100)).toBe(0);
 });

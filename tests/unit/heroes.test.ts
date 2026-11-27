@@ -1,16 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { TILE } from '../../src/sim/constants';
 import { TRAINER_HP } from '../../src/sim/data/pokemon';
-import { FORM_HP, GENERIC_DURATION, HEROES, POWER_ORB, heroAttackLabel, maxLevel, superFistFor } from '../../src/sim/data/heroes';
+import { FORM_HP, GENERIC_DURATION, HEROES, POWER_ORB, ULT_COOLDOWN, heroAttackLabel, heroDef, maxLevel, superFistFor, ultCooldown } from '../../src/sim/data/heroes';
 import { SLOT, WEAPONS, weaponDef } from '../../src/sim/data/weapons';
 import type { Fighter, FighterSpawn } from '../../src/sim/fighter';
-import { ability, formLayers, holdFlies, transform, transformed } from '../../src/sim/hero';
+import { ability, formLayers, holdFlies, transform as bankForm, transformed, revealForm } from '../../src/sim/hero';
 import { applyHit, killFighter } from '../../src/sim/combat';
 import type { SimEvent } from '../../src/sim/events';
 import { packIntent, type Intent } from '../../src/sim/intent';
 import { Match } from '../../src/sim/match';
 import { World } from '../../src/sim/world';
 import { FLAT, shortUltimateWindups, intent, run } from './helpers';
+
+/** an orb, and the form shown at once (in a match orbs only bank a form until the ultimate fires; these tests are about the form,
+    so the first form also comes with a charged ultimate, as orbs used to give) */
+const transform = (...a: Parameters<typeof bankForm>): number => { const first = a[1].power !== 'hero'; const l = bankForm(...a); revealForm(...a); if (first) a[1].specialCd = 0; return l; };
 
 shortUltimateWindups(); // (about aim / damage / collisions, not the long real wind-up)
 
@@ -73,7 +77,7 @@ describe('expanded roster ultimates', () => {
     const w = heroWorld('vegeta');
     const [vegeta] = w.fighters;
     levelUp(w, vegeta, 2);
-    const events = press(w, { ability: true, kick: true, moveY: -1 }, 1, 65);
+    const events = press(w, { ability: true, kick: true, moveY: -1 }, 1, 110);
     expect(events).toContainEqual(expect.objectContaining({ t: 'beam', f: vegeta.id, super: true }));
     expect(vegeta.specialKind).toBe('superBeam');
     expect(vegeta.stretchAngle).toBeLessThan(0);
@@ -114,7 +118,7 @@ describe('hero data', () => {
       }
       expect(h.stats.hp).toBeGreaterThanOrEqual(95);
       // Luffy's rubber durability is his deliberate base-stat advantage.
-      expect(h.stats.hp).toBeLessThanOrEqual(h.id === 'luffy' ? 115 : 110);
+      expect(h.stats.hp).toBeLessThanOrEqual(h.id === 'luffy' ? 145 : 110);
     }
   });
 
@@ -157,12 +161,15 @@ describe('transformations (power orbs)', () => {
     expect(f.powerLevel).toBe(maxLevel('naruto'));
   });
 
-  it('picking up the orb item transforms the fighter', () => {
-    const w = heroWorld('goku');
+  // (Goku's form health is scaled by formHpMul, so the plain FORM_HP checks use Luffy)
+  it('picking up the orb item banks a form: its health now, the form when the ultimate fires', () => {
+    const w = heroWorld('luffy');
     const f = w.fighters[0];
     w.spawnWeapon(POWER_ORB, f.x, f.y - 2);
     run(w, 20);
-    expect(f.powerLevel).toBe(1);
+    expect(f.formBank).toBe(1);
+    expect(f.powerLevel).toBe(0);
+    expect(f.formHp).toBe(FORM_HP);
     expect(w.items.some((it) => it.active && it.weaponId === POWER_ORB)).toBe(false);
   });
 
@@ -177,7 +184,7 @@ describe('transformations (power orbs)', () => {
   });
 
   it('damage goes into the form health first; the form wears off at zero, extra damage reaches hp', () => {
-    const w = heroWorld('goku');
+    const w = heroWorld('luffy');
     const f = w.fighters[0];
     levelUp(w, f, 2); // 60 form hp (scaled by the health multiplier)
     const k = FORM_HP / 30;
@@ -198,7 +205,7 @@ describe('transformations (power orbs)', () => {
   });
 
   it('falls, water and sudden-death drain bypass the form health', () => {
-    const w = heroWorld('goku');
+    const w = heroWorld('luffy');
     const f = w.fighters[0];
     levelUp(w, f, 1);
     applyHit(w, f, { damage: 5, kbX: 0, kbY: 0, attacker: -1, weapon: 'drain', kind: 'drain' });
@@ -431,7 +438,7 @@ describe('super (both abilities together, transformed only)', () => {
       levelUp(w, w.fighters[0], lvl);
       place(w.fighters[1], 230);
       // (measure the hit itself: a strong punch sends the target flying off this small test map)
-      const seen = press(w, { ability: true, kick: true }, 2, 70);
+      const seen = press(w, { ability: true, kick: true }, 2, 120);
       return seen.filter((e) => e.t === 'hit' && e.weapon === 'luffy:super').reduce((n, e) => n + (e.t === 'hit' ? e.damage : 0), 0);
     };
     expect(dmg(1)).toBeGreaterThan(18);
@@ -477,7 +484,7 @@ describe('super (both abilities together, transformed only)', () => {
       const w = heroWorld('luffy');
       levelUp(w, w.fighters[0], level);
       place(w.fighters[1], 430);
-      return press(w, { ability: true, kick: true }, 2, 60).some(e => e.t === 'hit' && e.weapon === 'luffy:super' && e.victim === 1);
+      return press(w, { ability: true, kick: true }, 2, 110).some(e => e.t === 'hit' && e.weapon === 'luffy:super' && e.victim === 1);
     };
     expect(hitAtDistance(1)).toBe(false);
     expect(hitAtDistance(3)).toBe(true);
@@ -504,9 +511,9 @@ describe('super (both abilities together, transformed only)', () => {
       }
       const ball = w.bullets.find(b => b.active && b.weapon === 'goku:super')!;
       expect(ball.kind).toBe('ki');
-      expect(ball.size).toBe(18 + (level - 1) * 6);
+      expect(ball.size).toBe(18 + (level - 1) * 8);
       expect(ball.range).toBe(520);
-      expect(ball.explosion!.radius).toBe(60 + (level - 1) * 12);
+      expect(ball.explosion!.radius).toBe(60 + (level - 1) * 16);
       expect(seen.filter(e => e.t === 'special' && e.power === 'goku')).toHaveLength(1);
       expect(f.specialCd).toBeGreaterThan(0);
     }
@@ -574,5 +581,63 @@ describe('power orb spawning', () => {
       return m.world.fighters.map((f) => `${f.x.toFixed(3)},${f.y.toFixed(3)},${f.hp.toFixed(1)},${f.power},${f.powerLevel}`).join('|');
     };
     expect(play()).toBe(play());
+  });
+});
+
+describe('ultimate recharge', () => {
+  it('is the same shared time for every hero', () => {
+    expect(ULT_COOLDOWN).toBe(16.65);
+    for (const h of Object.values(HEROES)) expect(ultCooldown(h), h.id).toBe(ULT_COOLDOWN);
+  });
+
+  it('a hero who starts the round transformed cannot ult at once: it charges from the start', () => {
+    const specs: FighterSpawn[] = [
+      { name: 'A', team: 0, isBot: false, upJumps: false, hero: 'naruto', startForm: 4 },
+      { name: 'B', team: 0, isBot: false, upJumps: false, hero: 'sasuke' },
+    ];
+    const w = new World(FLAT, specs, { friendlyFire: false, weaponSpawnRate: 0, gravityScale: 1 }, 3);
+    const f = w.fighters[0];
+    const full = ultCooldown(heroDef('naruto')!);
+    expect(f.specialCd).toBeCloseTo(full);
+    run(w, 2);
+    place(f, 100);
+    const early = press(w, { ability: true, kick: true }, 1, 10);
+    expect(early.some((e) => e.t === 'superStart')).toBe(false);
+    run(w, 180); // let the ability 1 it fell back to finish
+    place(f, 100);
+    f.specialCd = 0;
+    const ready = press(w, { ability: true, kick: true }, 1, 10);
+    expect(ready.some((e) => e.t === 'superStart')).toBe(true);
+    expect(f.specialCd).toBeGreaterThan(full - 1);
+  });
+
+  it('a start form is banked: base looks with the form health, the form shows when the ultimate fires', () => {
+    const specs: FighterSpawn[] = [
+      { name: 'A', team: 0, isBot: false, upJumps: false, hero: 'naruto', startForm: 4 },
+      { name: 'B', team: 0, isBot: false, upJumps: false, hero: 'sasuke' },
+    ];
+    const w = new World(FLAT, specs, { friendlyFire: false, weaponSpawnRate: 0, gravityScale: 1 }, 3);
+    const f = w.fighters[0];
+    expect(f.powerLevel).toBe(0);
+    expect(f.formBank).toBe(4);
+    expect(f.formHp).toBe(4 * FORM_HP);
+    expect(transformed(f)).toBe(false);
+    run(w, 2);
+    place(f, 100);
+    f.specialCd = 0;
+    const seen = press(w, { ability: true, kick: true }, 1, 10);
+    const xf = seen.find((e) => e.t === 'transform');
+    expect(xf && xf.t === 'transform' ? xf.level : -1).toBe(4);
+    expect(seen.some((e) => e.t === 'superStart' && e.level === 4)).toBe(true);
+    expect(f.powerLevel).toBe(4);
+  });
+
+  it('every hero starts with the ultimate empty, and an orb does not fill it', () => {
+    const w = heroWorld('goku');
+    const f = w.fighters[0];
+    expect(f.specialCd).toBeGreaterThan(ultCooldown(heroDef('goku')!) - 1);
+    bankForm(w, f); // (the real orb pickup)
+    expect(f.specialCd).toBeGreaterThan(ultCooldown(heroDef('goku')!) - 1);
+    expect(f.powerLevel).toBe(0);
   });
 });

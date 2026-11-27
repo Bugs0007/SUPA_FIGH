@@ -83,7 +83,10 @@ export class LuffyAbilityArt {
     const f = v.fighter, level = formLevel(f), style = moveLook('luffy', level);
     const superMove = f.specialKind === 'superFist';
     const haki = level === 3 || (superMove && level >= 2);
-    const radius = superMove ? Math.max(3, f.beamWidth) : level === 2 || level === 3 ? 5 : level === 4 ? 3.5 : 2.5;
+    // a latched arm (swing, or a pistol hooked on a ladder / platform) is drawn thick and pulses so the stretch reads
+    const latched = f.specialKind === 'swing' || (f.specialKind === 'pistol' && (f.grip === 'ladder' || f.grip === 'platform'));
+    const radius = (superMove ? Math.max(3, f.beamWidth) : level === 2 || level === 3 ? 5 : level === 4 ? 3.5 : 2.5) * (latched ? 1.6 + Math.sin(f.stateTime * 24) * 0.12 : 1);
+
     const dx = Math.cos(f.stretchAngle) * f.facing, dy = Math.sin(f.stretchAngle);
     const len = f.w / 2 + f.stretchLen;
     const sx = x + f.facing * 2, sy = y - SHOULDER_Y_STAND + 1;

@@ -10,12 +10,13 @@
 
 import { sameTeam } from './combat';
 import { DT } from './constants';
-import { CLASH, SUPER_AREA, superFistFor } from './data/heroes';
+import { CLASH, SUPER_AREA, ULT_CLASH, superFistFor } from './data/heroes';
 import type { ExplosionStats } from './data/weapons';
 import { explode } from './explosion';
 import { cancelMove, type Fighter } from './fighter';
 import { beamNow, beamOrigin, meleeMuls, stretchFist } from './hero';
 import type { Bullet } from './projectile';
+import { TEAM_ULT } from './teamUlt';
 import type { World } from './world';
 
 interface Attack {
@@ -143,7 +144,14 @@ function segContact(
 
 /** Do two attacks touch this tick? Returns the meeting point. */
 function contact(a: Attack, b: Attack): { x: number; y: number } | null {
-  const reach = a.r + b.r;
+  // two ultimates in flight: a generous reach so they meet even when their lines are a little apart
+  const reach = a.kind === 'bullet' && b.kind === 'bullet' && a.tier === 2 && b.tier === 2 ? Math.max(a.r + b.r, ULT_CLASH.reach) : a.r + b.r;
+  // two ultimates that spawn already CROSSED (the muzzles of two giant spirits are far ahead of their casters, so a late
+  // answer from a short distance starts past the other shot): they still meet, at the middle of the crossing
+  if (a.kind === 'bullet' && b.kind === 'bullet' && a.tier === 2 && b.tier === 2 && a.vx * b.vx < 0) {
+    const passed = -(b.x0 - a.x0) * Math.sign(a.vx);
+    if (passed > 0 && passed <= ULT_CLASH.passed && Math.abs(b.y0 - a.y0) <= ULT_CLASH.passedY) return { x: (a.x0 + b.x0) / 2, y: (a.y0 + b.y0) / 2 };
+  }
   if (a.kind !== 'beam' && b.kind !== 'beam') {
     // two moving circles (a fist head stands still): closest approach during this tick
     const px = a.x0 - b.x0, py = a.y0 - b.y0;
@@ -193,6 +201,23 @@ function destroy(w: World, a: Attack): void {
 
 /** Equal calibers: both go, and a big blast goes off where they met. Credit goes to the bigger attack's caster. */
 function clash(w: World, a: Attack, b: Attack, at: { x: number; y: number }): void {
+  if (a.tier === 2 && b.tier === 2 && a.kind !== 'beam' && b.kind !== 'beam') {
+    // ultimate vs ultimate: both go and one huge blast goes off where they met (no struggle)
+    destroy(w, a);
+    destroy(w, b);
+    const big = b.damage > a.damage ? b : a;
+    // (a team combo volley in it: the bigger blast)
+    const combo = (a.bullet?.combo ?? 0) > 0 || (b.bullet?.combo ?? 0) > 0;
+    const U = combo ? { ...ULT_CLASH, ...TEAM_ULT.clash } : ULT_CLASH;
+    const ex: ExplosionStats = {
+      radius: U.radius, damage: U.damage, knock: U.knock,
+      breakRadius: U.breakRadius, shake: U.shake, core: ULT_CLASH.core, edge: ULT_CLASH.edge, breakSuperGuard: true,
+    };
+    w.emit({ t: 'ultClash', x: at.x, y: at.y, a: a.owner, b: b.owner, ...(combo ? { combo: true } : {}) });
+    w.emit({ t: 'projectileClash', x: at.x, y: at.y, radius: ex.radius, ult: true });
+    explode(w, at.x, at.y, ex, big.owner, big.weapon);
+    return;
+  }
   destroy(w, a);
   destroy(w, b);
   const big = b.damage > a.damage ? b : a;
@@ -212,6 +237,7 @@ function clash(w: World, a: Attack, b: Attack, at: { x: number; y: number }): vo
 /** One pass per tick: find every pair of rival hero attacks that touch and settle them. */
 export function resolveClashes(w: World): void {
   for (const f of w.fighters) f.beamCut = -1;
+
   const list = collect(w);
   if (list.length < 2) return;
   for (let i = 0; i < list.length; i++) {
@@ -224,7 +250,9 @@ export function resolveClashes(w: World): void {
       if (!c) continue;
       const ca = caliber(a.tier, a.form);
       const cb = caliber(b.tier, b.form);
-      if (ca === cb) clash(w, a, b, c);
+      // two ultimates (shots or a giant fist) always clash in the big blast, whatever their forms; the caliber rule is for the rest
+      const ults = ULT_CLASH.alwaysClash && a.tier === 2 && b.tier === 2 && a.kind !== 'beam' && b.kind !== 'beam';
+      if (ca === cb || ults) clash(w, a, b, c);
       else if (ca > cb) overpower(w, b, a, c);
       else overpower(w, a, b, c);
     }

@@ -128,7 +128,7 @@ export function animFor(f: Fighter, simTime: number): { anim: SheetAnim; t: numb
   const speed = Math.abs(f.vx);
   if (speed > 100) return { anim: 'run', t: simTime };
   if (speed > 15) return { anim: 'walk', t: simTime };
-  return { anim: f.power === 'hero' ? 'poweredIdle' : 'idle', t: simTime };
+  return { anim: f.power === 'hero' && f.powerLevel > 0 ? 'poweredIdle' : 'idle', t: simTime };
 }
 
 /** Frame index in the sheet texture for an animation at time t. */

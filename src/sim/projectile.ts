@@ -1,7 +1,8 @@
 import { applyHit, computeDamage, hitWasBlocked, sameTeam } from './combat';
 import { BLOCK, DT } from './constants';
 import { REFLECT } from './data/heroes';
-import { reflectDamage, reflects } from './hero';
+import { reflectDamage, reflectsShot, superGuard } from './hero';
+
 import type { ExplosionStats, ProjectileKind } from './data/weapons';
 import type { Fighter } from './fighter';
 import { deployedPartner } from './pokemon';
@@ -53,6 +54,8 @@ export interface Bullet {
   pokemon: PokemonSpecies | '';
   target: number;
   homing: number;
+  /** a team combo ultimate (sim/teamUlt.ts): how many heroes it merges; 0 = an ordinary shot */
+  combo: number;
 }
 
 export interface BulletSpawn {
@@ -80,6 +83,7 @@ export interface BulletSpawn {
   pokemon?: PokemonSpecies | '';
   target?: number;
   homing?: number;
+  combo?: number;
 }
 
 export function newBullet(): Bullet {
@@ -116,6 +120,7 @@ export function newBullet(): Bullet {
     pokemon: '',
     target: -1,
     homing: 0,
+    combo: 0,
   };
 }
 
@@ -150,6 +155,7 @@ export function initBullet(b: Bullet, s: BulletSpawn): Bullet {
   b.pokemon = s.pokemon ?? '';
   b.target = s.target ?? -1;
   b.homing = s.homing ?? 0;
+  b.combo = s.combo ?? 0;
   return b;
 }
 
@@ -216,7 +222,15 @@ function reflectBullet(w: World, f: Fighter, b: Bullet, hx: number, hy: number):
   b.ox = hx;
   b.oy = hy;
   b.traveled = 0;
-  const keep = reflectDamage(f);
+  const big = b.tier === 2;
+  const keep = big ? Math.max(reflectDamage(f), REFLECT.superKeep) : reflectDamage(f);
+  if (big) {
+    // an ultimate comes back faster, and the bounce is a big moment (event `big`)
+    b.vx *= REFLECT.superSpeedMul;
+    b.vy *= REFLECT.superSpeedMul;
+    b.range = Math.max(b.range, 900);
+    b.size = Math.max(b.size, 6);
+  }
   b.damage *= keep;
   if (b.explosion) b.explosion = { ...b.explosion, damage: b.explosion.damage * keep };
   b.owner = f.id;
@@ -224,7 +238,7 @@ function reflectBullet(w: World, f: Fighter, b: Bullet, hx: number, hy: number):
   b.hitIds.length = 0;
   b.hitIds.push(f.id);
   b.bounces = 0;
-  w.emit({ t: 'reflect', victim: f.id, attacker, x: hx, y: hy, dir: b.vx >= 0 ? 1 : -1 });
+  w.emit({ t: 'reflect', victim: f.id, attacker, x: hx, y: hy, dir: b.vx >= 0 ? 1 : -1, big: big || undefined });
 }
 
 /** Advance every active bullet by one tick: swept vs fighters and tiles. */
@@ -234,7 +248,8 @@ export function updateBullets(w: World): void {
     if (!b.active) continue;
     b.px = b.x;
     b.py = b.y;
-    const target = b.homing > 0 ? w.fighters[b.target] : undefined;
+    const target = b.homing > 0
+ ? w.fighters[b.target] : undefined;
     if (target?.alive && !target.gone && !target.trainer?.mounted && target.pokemon?.move !== 'recall') {
       const owner = w.fighters[b.owner];
       const tx = target.x;
@@ -269,6 +284,8 @@ export function updateBullets(w: World): void {
         if (f.trainer?.mounted || f.id === b.owner && !b.canHitOwner) continue;
         if (b.hitIds.includes(f.id)) continue;
         if (f.alive && f.invuln > 0) continue;
+        // (an ultimate flies through a fighter who is loading his own: he cannot be hit, and his answer must be able to meet it)
+        if (b.tier === 2 && superGuard(f)) continue;
         if (b.explosion?.blastOnly && !blastTarget(w, b, f)) continue;
         const r = b.size;
         const t = segmentAabb(b.x, b.y, nx, ny, f.x - f.w / 2 - r, f.y - f.h - r, f.x + f.w / 2 + r, f.y + r);
@@ -375,7 +392,10 @@ export function updateBullets(w: World): void {
         const f = w.fighters[bestF];
         const hx = b.x + (nx - b.x) * bestT;
         const hy = b.y + (ny - b.y) * bestT;
-        if (reflects(f) && f.guard > 0 && (hx - f.x) * f.facing >= -BLOCK.frontTol && f.master < 0) {
+        // (an ultimate falling from above, like the Bijudama from Kurama, bounces off the guard too: no front test for a steep one)
+        if (reflectsShot(f, b.tier) && f.guard > 0 && ((hx - f.x) * f.facing >= -BLOCK.frontTol || (b.tier === 2 && Math.abs(b.vy) > Math.abs(b.vx))) && f.master < 0) {
+
+
           reflectBullet(w, f, b, hx, hy);
           break;
         }

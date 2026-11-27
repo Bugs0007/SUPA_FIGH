@@ -12,11 +12,14 @@ export class Keyboard {
   /** codes whose browser default (scrolling, etc.) we suppress */
   gameKeys = new Set<string>();
   private attached = false;
+  /** an HTML overlay (feedback form) owns the keyboard: the game sees no keys and blocks no browser defaults */
+  private suspended = false;
 
   attach(target: Window = window): void {
     if (this.attached) return;
     this.attached = true;
     target.addEventListener('keydown', (e) => {
+      if (this.suspended) return;
       inputDevice.note('keyboard');
       if (!e.repeat) {
         this.latched.add(e.code);
@@ -37,6 +40,7 @@ export class Keyboard {
 
   /** Synthetic key down / up for the on-screen touch controls: indistinguishable from the real thing. */
   press(code: string): void {
+    if (this.suspended) return;
     if (!this.down.has(code)) {
       this.latched.add(code);
       this.pressedThisFrame.add(code);
@@ -46,6 +50,12 @@ export class Keyboard {
 
   release(code: string): void {
     this.down.delete(code);
+  }
+
+  /** on = the game ignores all keys (and forgets held ones) until suspend(false) */
+  suspend(on: boolean): void {
+    this.suspended = on;
+    this.reset();
   }
 
   reset(): void {

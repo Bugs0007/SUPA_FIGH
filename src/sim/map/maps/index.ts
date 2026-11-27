@@ -16,6 +16,8 @@ import { citadel, neon } from './expansion';
 import { valleyOfTheEnd } from './valley';
 import { tournamentHall } from './dojo';
 import { museumAtrium } from './museum';
+import { celestialColosseum } from './celestial';
+import { voidArena } from './void';
 
 export const MAP_LIST: MapDef[] = [
   testArena,
@@ -38,7 +40,12 @@ export const MAP_LIST: MapDef[] = [
   // open indoor halls built for hero fights (long clear lines for supers and ultimates)
   tournamentHall,
   museumAtrium,
+  // a floating marble palace built for the three-way hero fight
+  celestialColosseum,
+  // a flat stone ring floating in starry space: open sides, ring-outs
+  voidArena,
 ];
+
 
 export const MAPS: Record<string, MapDef> = Object.fromEntries(MAP_LIST.map((m) => [m.id, m]));
 

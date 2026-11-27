@@ -10,6 +10,7 @@ import { BLEACH_ART } from './bleachArt';
 import { ONE_PIECE_ART } from './onePieceArt';
 import { P } from './palette';
 import { VEGETA_ART } from './vegetaArt';
+import { JIREN_ART } from './jirenArt';
 
 export interface FormFx {
   /** aura pixel colours [main, highlight] */
@@ -144,19 +145,21 @@ export const HERO_ART: Record<string, HeroArt> = {
       { hairColor: '#f8e040', eyes: '#2ad8c8' },
       // SSJ2: brighter, sharper
       { hair: 'saiyan2', hairColor: '#fff060', eyes: '#2ad8c8' },
-      // SSJ3: long mane, no brows
-      { hair: 'saiyan3', hairColor: '#ffe840', eyes: '#2ad8c8' },
       // Super Saiyan Blue
       { hairColor: '#3fc0f8', eyes: '#1a6af0' },
+      // Ultra Instinct: silver hair, silver eyes
+      { hairColor: '#d6dde8', eyes: '#e8f0ff' },
     ],
     fx: [
       { aura: ['#f8e040', '#fff8c0'], tails: 0, tailColors: ['#fff', '#fff'], power: 1 },
       { aura: ['#fff060', '#ffffff'], tails: 0, tailColors: ['#fff', '#fff'], power: 2, extra: 'lightning' },
-      { aura: ['#ffd020', '#fff8c0'], tails: 0, tailColors: ['#fff', '#fff'], power: 3, extra: 'lightning' },
-      { aura: ['#3fc0f8', '#e8fbff'], tails: 0, tailColors: ['#fff', '#fff'], power: 4, extra: 'lightning' },
+      { aura: ['#3fc0f8', '#e8fbff'], tails: 0, tailColors: ['#fff', '#fff'], power: 3, extra: 'lightning' },
+      { aura: ['#c9d3e6', '#ffffff'], tails: 0, tailColors: ['#fff', '#fff'], power: 4, extra: 'lightning' },
     ],
   },
   vegeta: VEGETA_ART,
+  jiren: JIREN_ART,
+
   ...ONE_PIECE_ART,
   ...BLEACH_ART,
   ...BLACK_CLOVER_ART,

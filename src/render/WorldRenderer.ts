@@ -13,14 +13,18 @@ import { segmentAabb as segmentAabbT } from '../sim/physics';
 import { FighterView } from './FighterView';
 import { Fx } from './Fx';
 import { HeroFx } from './HeroFx';
+import { PowerUpFx } from './PowerUpFx';
+import { HeroMomentFx } from './HeroMomentFx';
+import { ComboFx } from './ComboFx';
 import { DecorLayer } from './Decor';
 import { POWER_ORB, STAMINA } from '../sim/data/heroes';
 import { flightStamina, formLayers } from '../sim/hero';
-import { FORM_HP } from '../sim/data/heroes';
+import { formHpOf } from '../sim/data/heroes';
 import { formFx } from '../art/heroArt';
 import { Atmosphere } from './Atmosphere';
 import { bakeArenaScenery } from '../art/arenaArt';
 import { ValleyFx } from './ValleyFx';
+import { CelestialFx } from './CelestialFx';
 import { AshArt, pokemonArtHeight } from './AshArt';
 import { trainerProtected } from '../sim/pokemon';
 import { POKEMON_TIMING } from '../sim/data/pokemon';
@@ -36,6 +40,8 @@ interface FloatText {
   obj: Phaser.GameObjects.BitmapText;
   life: number;
   vy: number;
+  /** pop text: bouncing scale (elastic overshoot) of `s` over `dur` seconds, `t` = elapsed */
+  pop?: { s: number; t: number; dur: number };
 }
 
 export interface FighterLook {
@@ -49,12 +55,18 @@ export class WorldRenderer {
   readonly fx: Fx;
   readonly views: FighterView[] = [];
   readonly heroFx: HeroFx;
+  /** BLOCK + PUNCH power-up transformation sequences (visual only) */
+  readonly powerUpFx: PowerUpFx;
+  /** big hero moments: UI dodge, Shunpo, Getsuga, Luffy ult telegraph, sling trails / clashes, teleport chains (visual only) */
+  readonly moments: HeroMomentFx;
+  readonly comboFx: ComboFx;
   private ashArt: AshArt | null;
   /** background decorations (map detailing) */
   private decor: DecorLayer;
   private atmosphere: Atmosphere;
   private scenery: Phaser.GameObjects.Image;
   private valley: ValleyFx | null;
+  private celestial: CelestialFx | null;
   private tilemap: Phaser.Tilemaps.Tilemap;
   private fg: Phaser.Tilemaps.TilemapLayer;
   private bg: Phaser.Tilemaps.TilemapLayer;
@@ -70,6 +82,8 @@ export class WorldRenderer {
   private tracers: Phaser.GameObjects.Graphics;
   private bars: Phaser.GameObjects.Graphics;
   private floats: FloatText[] = [];
+  /** bullets thrown back by a rubber reflect: bright trail while alive (seconds left) */
+  private hot = new Map<World['bullets'][number], number>();
   private debugGfx: Phaser.GameObjects.Graphics;
   debug = false;
   /** fighter wearing the bounty crown (-1 = none), set by the scene each frame */
@@ -108,6 +122,7 @@ export class WorldRenderer {
     this.scenery = scene.add.image(0,0,bakeArenaScenery(scene,world.def)).setOrigin(0,0).setDepth(.5);
     this.atmosphere = new Atmosphere(scene, world);
     this.valley = world.def.theme === 'valley' ? new ValleyFx(scene, world) : null;
+    this.celestial = world.def.theme === 'celestial' ? new CelestialFx(scene, world) : null;
     this.decals = scene.add.renderTexture(0, 0, map.pxW, map.pxH).setOrigin(0, 0).setDepth(25);
     this.fx = new Fx(scene, map, this.decals);
 
@@ -119,6 +134,9 @@ export class WorldRenderer {
     });
 
     this.heroFx = new HeroFx(scene, world, this.views, this.fx);
+    this.powerUpFx = new PowerUpFx(scene, world, this.views, this.fx, this);
+    this.moments = new HeroMomentFx(scene, world, this.views, this.fx, this);
+    this.comboFx = new ComboFx(scene, world, this);
     this.ashArt = world.fighters.some(f => f.pokemon) ? new AshArt(scene) : null;
     this.tracers = scene.add.graphics().setDepth(55).setBlendMode(Phaser.BlendModes.ADD);
     this.overlay = scene.add.graphics().setDepth(66);
@@ -168,6 +186,22 @@ export class WorldRenderer {
     this.floats.push({ obj, life: big ? 1.1 : 0.7, vy: big ? -30 : -45 });
   }
 
+  /** A big bold pop text: starts tiny, overshoots and settles with a bounce, then floats away. */
+  popText(x: number, y: number, text: string, color: number, scale = 2, life = 1.2): void {
+    const obj = this.scene.add
+      .bitmapText(Math.round(x), Math.round(y), 'pxo', text.toUpperCase())
+      .setOrigin(0.5, 1)
+      .setTint(color)
+      .setScale(0.01)
+      .setDepth(76);
+    this.floats.push({ obj, life, vy: -10, pop: { s: scale, t: 0, dur: 0.45 } });
+  }
+
+  /** Marks a bullet that was just bounced back: it gets a bright trail for a while. */
+  markHot(b: World['bullets'][number], seconds = 1.4): void {
+    this.hot.set(b, seconds);
+  }
+
   pokemonHit(event: Extract<SimEvent, { t: 'hit' }>): void {
     this.ashArt?.hit(event, this.world.fighters, this.world.bullets);
   }
@@ -194,6 +228,9 @@ export class WorldRenderer {
       }
     }
     this.heroFx.sync(alpha, dt, time);
+    this.powerUpFx.sync(alpha, dt, time);
+    this.moments.sync(alpha, dt, time);
+    this.comboFx.sync(alpha, dt, time);
     this.ashArt?.sync(w.fighters, w.bullets, alpha, time);
     for (const [id, grip] of this.ashArt?.heldTargets ?? []) {
       const held = this.views[id];
@@ -203,6 +240,7 @@ export class WorldRenderer {
     }
     this.decor.update(time);
     this.valley?.update(time, alpha);
+    this.celestial?.update(time);
     this.atmosphere.sync(alpha, time);
 
     // items
@@ -255,6 +293,7 @@ export class WorldRenderer {
     const g = this.tracers;
     g.clear();
     let rocketN = 0;
+    for (const [hb, left] of this.hot) if (!hb.active || left <= 0) this.hot.delete(hb);
     for (const b of w.bullets) {
       if (!b.active || b.weapon.startsWith('ash:')) continue;
       const hx = lerp(b.px, b.x, alpha);
@@ -262,6 +301,15 @@ export class WorldRenderer {
       const sp = Math.hypot(b.vx, b.vy) || 1;
       const dx = b.vx / sp;
       const dy = b.vy / sp;
+      const hotLeft = this.hot.get(b);
+      if (hotLeft !== undefined) {
+        // a shot Luffy threw back: a hot white-cream glow and a streak of sparks behind it
+        this.hot.set(b, hotLeft - dt);
+        this.fx.glowDot(hx, hy, 0xfff4cf, 1.5);
+        if (dt > 0) {
+          for (let i = emitCount(120, dt); i > 0; i--) this.fx.sparks(hx - dx * 3, hy - dy * 3, -dx, -dy, 1, i % 2 ? 0xffffff : 0xffd05a, 70);
+        }
+      }
       if (b.kind === 'flame') {
         if (dt > 0) this.fx.flameBlob(hx, hy, b.vx, b.vy, b.traveled / b.range);
         continue;
@@ -382,7 +430,7 @@ export class WorldRenderer {
         const col = hexToNum(formFx(f.hero, f.powerLevel).aura[0]);
         const layers = formLayers(f);
         for (let k = 0; k < layers; k++) {
-          const frac = Math.max(0, Math.min(1, (f.formHp - k * FORM_HP) / FORM_HP));
+          const frac = Math.max(0, Math.min(1, (f.formHp - k * formHpOf(f.hero)) / formHpOf(f.hero)));
           const ly = y - 3 * (k + 1);
           bars.fillStyle(hexToNum(P.ink), 1).fillRect(x - 1, ly - 1, 16, 4);
           bars.fillStyle(0x3a3448, 1).fillRect(x, ly, 14, 2);
@@ -398,6 +446,12 @@ export class WorldRenderer {
       ft.obj.y += ft.vy * dt;
       ft.vy *= Math.pow(0.05, dt);
       ft.obj.setAlpha(Math.min(1, ft.life * 4));
+      if (ft.pop) {
+        ft.pop.t += dt;
+        const k = Math.min(1, ft.pop.t / ft.pop.dur);
+        ft.obj.setScale(Math.max(0.01, ft.pop.s * (1 - Math.cos(k * Math.PI * 3.5) * Math.pow(1 - k, 2))));
+      }
+
       if (ft.life <= 0) {
         ft.obj.destroy();
         this.floats.splice(i, 1);
@@ -747,9 +801,16 @@ export class WorldRenderer {
     this.scenery.destroy();
     for (const v of this.views) v.destroy();
     this.heroFx.destroy();
+    this.powerUpFx.destroy();
+    this.moments.destroy();
+    this.comboFx.destroy();
+
+
     this.ashArt?.destroy();
     this.decor.destroy();
     this.valley?.destroy();
+    this.celestial?.destroy();
+
     this.atmosphere.destroy();
     for (const img of this.items.values()) img.destroy();
     for (const f of this.floats) f.obj.destroy();
