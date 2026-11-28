@@ -5,6 +5,41 @@ import type Phaser from 'phaser';
 import { textWidth } from '../art/font';
 import { inputDevice, PAD_NAMES, type Device, type PadStyle } from '../input/devices';
 import { VIEW_H, VIEW_W } from '../game/display';
+import { keyboard } from '../input/keyboard';
+
+/** Synthetic key tap (down + up in one frame): justPressed() sees it like a real key press. Menus use it for the mouse. */
+export function tapKey(code: string): void {
+  keyboard.press(code);
+  keyboard.release(code);
+}
+
+/** Keycap label in a hint ('ENTER', 'ESC', 'L', 'F5') -> KeyboardEvent.code, or null for arrows / unknown labels. */
+function keycapCode(cap: string): string | null {
+  const named: Record<string, string> = { ENTER: 'Enter', ESC: 'Escape', TAB: 'Tab', DEL: 'Delete', SPACE: 'Space' };
+  if (named[cap]) return named[cap];
+  if (/^[A-Z]$/.test(cap)) return 'Key' + cap;
+  if (/^[0-9]$/.test(cap)) return 'Digit' + cap;
+  if (/^F[0-9]{1,2}$/.test(cap)) return cap;
+  return null;
+}
+
+export interface MouseRow { x: number; y: number; w: number; h: number }
+
+/**
+ * Mouse for list menus. Hovering a row focuses it. A click presses ENTER on the row, or on a row with a value
+ * (stepper(i) = true) presses LEFT on its left half and RIGHT on its right half. Matches stay keyboard / pad only.
+ */
+export function listMouse(scene: Phaser.Scene, rows: MouseRow[], focus: (i: number) => void, stepper: (i: number) => boolean = () => false, depth = 20): Phaser.GameObjects.Zone[] {
+  return rows.map((r, i) => {
+    const z = scene.add.zone(r.x, r.y, r.w, r.h).setOrigin(0).setDepth(depth).setInteractive({ useHandCursor: true });
+    z.on('pointerover', () => focus(i));
+    z.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      focus(i);
+      tapKey(stepper(i) ? (p.worldX < r.x + r.w / 2 ? 'ArrowLeft' : 'ArrowRight') : 'Enter');
+    });
+    return z;
+  });
+}
 
 // ------------------------------------------------------------------ pixel glyphs
 
@@ -175,10 +210,19 @@ export class HintBar {
   private sig = '';
   private strip: Phaser.GameObjects.Graphics;
   private items: Hint[] = [];
+  /** clickable spans of the drawn hints (x range -> key code) */
+  private hits: { x0: number; x1: number; code: string }[] = [];
+  private zone: Phaser.GameObjects.Zone;
 
   constructor(scene: Phaser.Scene, private y = VIEW_H - 15, depth = 30) {
     this.strip = scene.add.graphics().setDepth(depth - 1);
     this.painter = new GlyphPainter(scene, scene.add.graphics().setDepth(depth), depth);
+    // mouse: a click on a hint ("ESC BACK", "ENTER SELECT", "L SETUP") presses its key
+    this.zone = scene.add.zone(0, y - 3, VIEW_W, 18).setOrigin(0).setDepth(depth + 1).setInteractive({ useHandCursor: true });
+    this.zone.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      const hit = this.hits.find((h) => p.worldX >= h.x0 && p.worldX <= h.x1);
+      if (hit) tapKey(hit.code);
+    });
   }
 
   set(items: Hint[]): void {
@@ -193,6 +237,7 @@ export class HintBar {
     const sig = `${dev}|${inputDevice.pad}|${showPad}|${this.items.map((i) => i.label).join(',')}`;
     if (sig === this.sig) return;
     this.sig = sig;
+    this.hits = [];
     const groups: Device[] = showPad ? ['keyboard', inputDevice.pad] : [dev];
     const p = this.painter;
     p.begin();
@@ -207,7 +252,12 @@ export class HintBar {
         p.g.fillStyle(0x3a3054, 1).fillRect(x - gap, this.y, 1, 9);
         x += gap;
       }
-      for (const it of this.items) x = this.drawItem(p, it, d, x) + 9;
+      for (const it of this.items) {
+        const x0 = x;
+        x = this.drawItem(p, it, d, x) + 9;
+        const code = keycapCode(it.kb[0] ?? '');
+        if (gi === 0 && code) this.hits.push({ x0: x0 - 2, x1: x - 7, code });
+      }
       x -= 9;
     });
   }
@@ -245,12 +295,16 @@ export class HintBar {
   /** show / hide the bar (hidden bars cost nothing: don't call update() while hidden) */
   setVisible(v: boolean): void {
     this.strip.setVisible(v);
+    this.zone.setVisible(v);
+    if (v) this.zone.setInteractive();
+    else this.zone.disableInteractive();
     if (v) this.sig = '';
     else this.painter.hideAll();
   }
 
   destroy(): void {
     this.strip.destroy();
+    this.zone.destroy();
     this.painter.g.destroy();
   }
 }

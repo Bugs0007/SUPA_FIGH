@@ -5,7 +5,7 @@ import { isTouchDevice, VIEW_H, VIEW_W } from '../game/display';
 import { saveSettings, settings, type Settings } from '../game/settings';
 import { menu } from '../input/menu';
 import { touchUI } from '../input/touch';
-import { hint, HintBar, meter, panel, rowBar, toggle } from './kit';
+import { hint, HintBar, meter, panel, rowBar, toggle, listMouse } from './kit';
 import { bindZoom } from './ui';
 import { loadLobby, saveLobby } from './lobby';
 import { setStatsEnabled, statsEnabled } from '../online/ids';
@@ -69,6 +69,7 @@ export class SettingsScene extends Phaser.Scene {
     this.t = 0;
     this.texts = ROWS.map((r, i) => this.add.bitmapText(VIEW_W / 2 - 150, 71 + i * ROW_H, 'pxo', '').setDepth(2).setVisible(r.kind !== 'back'));
     this.values = ROWS.map((_, i) => this.add.bitmapText(VIEW_W / 2 + 150, 71 + i * ROW_H, 'pxo', '').setOrigin(1, 0).setDepth(2));
+    listMouse(this, ROWS.map((_, i) => ({ x: VIEW_W / 2 - 160, y: 69 + i * ROW_H, w: 320, h: ROW_H })), (i) => { this.row = i; }, (i) => ROWS[i].kind === 'pct');
     this.add.bitmapText(VIEW_W / 2, 44 + ROWS.length * ROW_H + 40, 'sm', STATS_NOTE).setOrigin(0.5, 0).setTint(0x8d95b0).setDepth(2);
     this.bar = new HintBar(this);
     this.bar.set([hint.move('SELECT', 'ud'), hint.move('CHANGE', 'lr'), hint.back('BACK')]);

@@ -5,7 +5,7 @@ import { VIEW_H, VIEW_W } from '../game/display';
 import { weaponLabel } from '../render/Juice';
 import { teamKey } from '../sim/combat';
 import { computeAwards } from '../sim/awards';
-import { hint, HintBar, panel, rowBar } from './kit';
+import { hint, HintBar, listMouse, panel, rowBar } from './kit';
 import { COOP, GUN_LADDER, JUGGERNAUT, KOTH_TARGET, MODE_NAMES } from '../sim/match';
 import { brawlPoints, brawlPointScale } from '../sim/data/brawl';
 import { MODIFIER_BY_ID } from '../sim/data/modifiers';
@@ -113,6 +113,8 @@ export class HudScene extends Phaser.Scene {
   private pauseIdx = 0;
   private pauseGfx!: Phaser.GameObjects.Graphics;
   private pauseBar!: HintBar;
+  /** mouse rows of the pause menu (shown only while it is open) */
+  private pauseZones: Phaser.GameObjects.Zone[] = [];
   private wasPaused = false;
   private debugText!: Phaser.GameObjects.BitmapText;
   private netText!: Phaser.GameObjects.BitmapText;
@@ -159,6 +161,7 @@ export class HudScene extends Phaser.Scene {
     this.pauseBar = new HintBar(this, VIEW_H - 15, 40);
     this.pauseBar.set([hint.move('SELECT', 'ud'), hint.ok('OK'), hint.key('RESUME', ['ESC'], [9, 1], ['II'])]);
     this.pauseBar.setVisible(false);
+    this.pauseZones = listMouse(this, PAUSE_ITEMS.map((_, i) => ({ x: 482, y: 84 + i * 24, w: 144, h: 24 })), (i) => { this.pauseIdx = i; }, () => false, 21);
     this.pauseItems = PAUSE_ITEMS.map((it, i) => this.add.bitmapText(554, 96 + i * 24, 'pxo', it.label).setOrigin(0.5).setDepth(20).setVisible(false));
     this.pauseStatsNote=this.add.bitmapText(18,280,'sm','').setDepth(20).setTint(0xa5b7d2).setVisible(false);
     this.debugText = this.add.bitmapText(4, 4, 'smo', '').setDepth(20);
@@ -492,6 +495,8 @@ export class HudScene extends Phaser.Scene {
       this.pauseBar.setVisible(true);
       this.pauseBar.update();
     } else this.pauseBar.setVisible(false);
+    const nShown = showPause ? pauseList(!!ms.net, this.recState(ms)).length : 0;
+    this.pauseZones.forEach((z, i) => z.setVisible(i < nShown));
     const listed = pauseList(!!ms.net, this.recState(ms));
     this.pauseItems.forEach((t, i) => t.setVisible(showPause && i < listed.length).setText(listed[i]?.label ?? '').setTint(i === this.pauseIdx ? 0xffffff : 0x8d95b0));
     this.updatePauseStats(showPause);

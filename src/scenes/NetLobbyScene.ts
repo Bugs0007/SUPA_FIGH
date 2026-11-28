@@ -17,7 +17,7 @@ import { PokemonTeamPicker } from './PokemonTeamPicker';
 import { openFighterPicker } from './FightersScene';
 import { getMap, MAP_LIST } from '../sim/map/maps';
 import { MODE_NAMES } from '../sim/match';
-import { hint, HintBar, panel, rowBar } from './kit';
+import { hint, HintBar, panel, rowBar, tapKey } from './kit';
 import { netMatchData, NET_COLORS } from './netSetup';
 import { bindZoom } from './ui';
 
@@ -109,6 +109,8 @@ export class NetLobbyScene extends Phaser.Scene {
   private status!: Phaser.GameObjects.BitmapText;
   private lines: Phaser.GameObjects.BitmapText[] = [];
   private labels: Phaser.GameObjects.BitmapText[] = [];
+  /** right-panel rows as last drawn (the mouse zones map onto them) */
+  private shownRows: RowId[] = [];
   private values: Phaser.GameObjects.BitmapText[] = [];
   private fighterTexts: Phaser.GameObjects.BitmapText[][] = [];
   private heads: Phaser.GameObjects.BitmapText[] = [];
@@ -165,6 +167,8 @@ export class NetLobbyScene extends Phaser.Scene {
     }
     this.heads = [this.add.bitmapText(14, PANEL_Y + 3, 'smo', 'FIGHTERS'), this.add.bitmapText(326, PANEL_Y + 3, 'smo', 'SETTINGS')];
     this.bar = new HintBar(this);
+    this.shownRows = [];
+    this.buildMouse();
     this.events.once('shutdown', () => {
       this.offMsg?.();
       this.offState?.();
@@ -457,6 +461,27 @@ export class NetLobbyScene extends Phaser.Scene {
     else if (menu.back()) this.leave();
   }
 
+  /** Mouse: room list rows (JOIN) and the right-panel rows (room): hover focuses, click = ENTER or a value step. */
+  private buildMouse(): void {
+    for (let i = 0; i < 8; i++) {
+      const z = this.add.zone(126, 65 + i * 24, 388, 20).setOrigin(0).setDepth(20).setInteractive({ useHandCursor: true });
+      const ok = () => this.phase === 'rooms' && !this.code && i < this.rooms.length;
+      z.on('pointerover', () => { if (ok()) this.roomIdx = i; });
+      z.on('pointerdown', () => { if (ok()) { this.roomIdx = i; tapKey('Enter'); } });
+    }
+    for (let i = 0; i < 24; i++) {
+      const z = this.add.zone(321, PANEL_Y + 15 + i * ROW_H, 308, ROW_H).setOrigin(0).setDepth(20).setInteractive({ useHandCursor: true });
+      const idx = () => (this.phase === 'room' ? this.rows().indexOf(this.shownRows[i]) : -1);
+      z.on('pointerover', () => { const r = idx(); if (r >= 0) this.row = r; });
+      z.on('pointerdown', (p: Phaser.Input.Pointer) => {
+        const r = idx();
+        if (r < 0) return;
+        this.row = r;
+        tapKey(SETTING_ROWS.includes(this.shownRows[i]) ? (p.worldX < 321 + 154 ? 'ArrowLeft' : 'ArrowRight') : 'Enter');
+      });
+    }
+  }
+
   private inputRooms(): void {
     // typing a room code: letters and digits
     for (const k of ['KeyA', 'KeyB', 'KeyC', 'KeyD', 'KeyE', 'KeyF', 'KeyG', 'KeyH', 'KeyJ', 'KeyK', 'KeyL', 'KeyM', 'KeyN', 'KeyP', 'KeyQ', 'KeyR', 'KeyS', 'KeyT', 'KeyU', 'KeyV', 'KeyW', 'KeyX', 'KeyY', 'KeyZ', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9']) {
@@ -658,6 +683,7 @@ export class NetLobbyScene extends Phaser.Scene {
 
   /** The rows of the right panel: settings (greyed when they are not yours), this device's players, buttons. */
   private drawRows(g: Phaser.GameObjects.Graphics, shown: RowId[]): void {
+    this.shownRows = shown;
     const focus = this.rows();
     shown.forEach((id, i) => {
       const y = PANEL_Y + 17 + i * ROW_H;

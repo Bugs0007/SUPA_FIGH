@@ -35,7 +35,7 @@ import {
   WEAPON_RATES,
   type LobbyCfg,
 } from './lobby';
-import { hint, HintBar, panel, rowBar } from './kit';
+import { hint, HintBar, listMouse, panel, rowBar, tapKey } from './kit';
 import { textWidth } from '../art/font';
 import { inputDevice, PAD_NAMES } from '../input/devices';
 import { bindZoom, fighterPreview } from './ui';
@@ -143,6 +143,12 @@ export class LobbyScene extends Phaser.Scene {
       this.add.bitmapText(8, y + 6, 'smo', String(i + 1)).setTint(0x8d95b0);
       this.texts.push(SLOT_COL_X.map((x) => this.add.bitmapText(x, y + 6, 'smo', '')));
       this.previews.push(this.add.container(0, 0));
+      // mouse: hover a cell to focus it, click it to change it (like ENTER); the PKMN/ABIL cell has its own zone below
+      SLOT_COLS.slice(0, 5).forEach((_, c) => {
+        const z = this.add.zone(SLOT_COL_X[c] - 4, y + 2, SLOT_COL_W[c], 16).setOrigin(0).setInteractive({ useHandCursor: true });
+        z.on('pointerover', () => { if (!this.teamPicker) { this.row = i; this.col = c; } });
+        z.on('pointerdown', () => { if (!this.teamPicker) { this.row = i; this.col = c; tapKey('Enter'); } });
+      });
       this.add.zone(303, y, 34, 26).setOrigin(0).setInteractive({ useHandCursor: true })
         .on('pointerdown', () => { if (!this.teamPicker) { this.row = i; this.col = 5; this.openLoadout(i); } });
     }
@@ -150,6 +156,10 @@ export class LobbyScene extends Phaser.Scene {
       this.settingLabels.push(this.add.bitmapText(354, 52 + i * this.setH, 'sm', '').setTint(0x8d95b0).setDepth(2));
       this.settingValues.push(this.add.bitmapText(626, 49 + i * this.setH, 'pxo', '').setOrigin(1, 0).setDepth(2));
     });
+    // mouse on the settings list: value rows step left / right by the half clicked, action rows (START...) press ENTER
+    const actions: readonly string[] = ['start', 'controls', 'simulate', 'share', 'spots'];
+    listMouse(this, this.list.map((_, i) => ({ x: 346, y: 47 + i * this.setH, w: 288, h: this.setH })),
+      (i) => { if (!this.teamPicker) this.row = MAX_SLOTS + i; }, (i) => !actions.includes(this.list[i]), 5);
     this.bar = new HintBar(this);
     this.joinText = this.add.bitmapText(8, 330, 'sm', '').setTint(0x8d95b0);
     this.status = this.add.bitmapText(354, 48 + this.list.length * this.setH + 1, 'smo', '').setTint(0xea4a4a).setDepth(2);

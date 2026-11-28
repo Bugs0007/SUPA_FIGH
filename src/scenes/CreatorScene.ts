@@ -1,3 +1,4 @@
+import { tapKey } from './kit';
 import Phaser from 'phaser';
 import { FACE_STYLES, HAIR_STYLES, HAT_STYLES, randomAppearance, TOP_STYLES, type Appearance } from '../art/appearance';
 import { CLOTH_COLORS, HAIR_COLORS, hexToNum, P, SKIN_TONES } from '../art/palette';
@@ -89,6 +90,17 @@ export class CreatorScene extends Phaser.Scene {
     this.texts.push(this.add.bitmapText(300, rowY(R_DONE), 'pxo', 'DONE'));
     this.texts.push(this.add.bitmapText(300, rowY(R_BROWSE), 'pxo', 'BROWSE BY ANIME').setInteractive({ useHandCursor: true })
       .on('pointerdown', () => this.pickFighter()));
+    // mouse: hover focuses a row; a click steps HERO / look rows by the half clicked, or presses ENTER (RANDOMIZE, DONE)
+    for (let r = R_HERO; r <= R_DONE; r++) {
+      const z = this.add.zone(292, rowY(r) - 4, 300, r === R_HERO ? 18 : 16).setOrigin(0).setInteractive({ useHandCursor: true });
+      const ok = () => !this.hero || r === R_HERO || r === R_DONE;
+      z.on('pointerover', () => { if (ok()) this.row = r; });
+      z.on('pointerdown', (p: Phaser.Input.Pointer) => {
+        if (!ok()) return;
+        this.row = r;
+        tapKey(r < R_RANDOM ? (p.worldX < 442 ? 'ArrowLeft' : 'ArrowRight') : 'Enter');
+      });
+    }
     for (let i = 0; i < 9; i++) this.info.push(this.add.bitmapText(300, 66 + i * 16, i === 0 ? 'pxo' : 'smo', ''));
     this.add.bitmapText(VIEW_W / 2, VIEW_H - 14, 'sm', 'UP/DOWN: ROW   LEFT/RIGHT: CHANGE   R: RANDOMIZE   ENTER/ESC: DONE').setOrigin(0.5, 0).setTint(0xc3c9dc);
     this.rebuildPreview();

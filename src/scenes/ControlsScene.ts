@@ -18,7 +18,7 @@ import { keyboard } from '../input/keyboard';
 import { menu } from '../input/menu';
 import { inputDevice, padLabel } from '../input/devices';
 import { textWidth } from '../art/font';
-import { GlyphPainter, hint, HintBar, panel } from './kit';
+import { GlyphPainter, hint, HintBar, panel, tapKey } from './kit';
 import { bindZoom } from './ui';
 
 const TABS = ['KEYBOARD 1', 'KEYBOARD 2', 'GAMEPAD 1', 'GAMEPAD 2', 'GAMEPAD 3', 'GAMEPAD 4'];
@@ -70,7 +70,36 @@ export class ControlsScene extends Phaser.Scene {
     this.add.bitmapText(VIEW_W / 2, VIEW_H - 49, 'sm', 'ASH: CYCLE TO POKE BALL. TAP ATTACK TO SEND OUT OR STRIKE. HOLD ATTACK TO RETURN.')
       .setOrigin(0.5, 0).setTint(0xb9c8e1);
     this.warn = this.add.bitmapText(VIEW_W / 2, VIEW_H - 32, 'smo', '').setOrigin(0.5, 0).setTint(0xea4a4a);
+    this.buildMouse();
     this.render();
+  }
+
+  /** Mouse: click a tab; hover a row to focus it, click it to rebind (keyboard tabs: left part = key 1, right part = key 2). */
+  private buildMouse(): void {
+    let tx = 70;
+    TABS.forEach((name, i) => {
+      const w = textWidth(name, 'sm') + 10;
+      this.add.zone(tx, 25, w, 13).setOrigin(0).setDepth(20).setInteractive({ useHandCursor: true }).on('pointerdown', () => {
+        if (this.capturing) return;
+        this.tab = i;
+        this.row = 0;
+        audio.play('uiMove');
+      });
+      tx += w + 4;
+    });
+    const n = Math.max(ACTIONS.length, PAD_ACTIONS.length) + 2;
+    for (let i = 0; i < n; i++) {
+      const z = this.add.zone(110, 58 + i * 19, 460, 19).setOrigin(0).setDepth(20).setInteractive({ useHandCursor: true });
+      z.on('pointerover', () => {
+        if (!this.capturing && i + 1 < this.rowCount) this.row = i + 1;
+      });
+      z.on('pointerdown', (p: Phaser.Input.Pointer) => {
+        if (this.capturing || i + 1 >= this.rowCount) return;
+        this.row = i + 1;
+        if (!this.isPad && i < this.actions.length) this.col = p.worldX >= 440 ? 1 : 0;
+        tapKey('Enter');
+      });
+    }
   }
 
   private get isPad(): boolean {
