@@ -27,9 +27,8 @@ import { openFeedback } from '../feedback/feedbackOverlay';
 import { trackScreen } from '../online/telemetry';
 const DIFF_ORDER = ['easy', 'normal', 'hard', 'expert'] as const;
 const BUTTONS = [
-  { label: 'QUICK MATCH', action: 'quick' },
+  { label: 'PLAY', action: 'quick' },
   { label: 'PLAY ONLINE', action: 'online' },
-  { label: 'MATCH SETUP', action: 'lobby' },
   { label: 'FIGHTERS', action: 'fighters' },
   { label: 'HOST GAME', action: 'host' },
   { label: 'JOIN GAME', action: 'join' },
@@ -37,7 +36,7 @@ const BUTTONS = [
   { label: 'SETTINGS', action: 'settings' },
   { label: 'FEEDBACK', action: 'feedback' },
 ] as const;
-type ButtonAction = (typeof BUTTONS)[number]['action'];
+type ButtonAction = (typeof BUTTONS)[number]['action'] | 'lobby';
 /** Focus order (Up/Down). Left/Right changes the value; on the button row it picks a button. */
 const ROWS = ['p1name', 'p1hero', 'p2name', 'p2hero', 'map', 'players', 'bots', 'skill', 'buttons'] as const;
 type Row = (typeof ROWS)[number];
@@ -62,7 +61,7 @@ const BUTTON_RECTS: [number, number][] = (() => {
   });
 })();
 /** Short one-line pitch per fighter for the cards (heroes add their signature move below). */
-const SCRAPPER_DESC = 'ATTACK + ABILITY FOR SHOULDER CHECK. CUSTOMIZE THE LOOK IN MATCH SETUP.';
+const SCRAPPER_DESC = 'ATTACK + ABILITY FOR SHOULDER CHECK. CUSTOMIZE THE LOOK IN MORE OPTIONS.';
 function wrap(text: string, maxChars: number): string[] {
   const out: string[] = [];
   let line = '';
@@ -264,6 +263,12 @@ export class TitleScene extends Phaser.Scene {
     this.add.bitmapText(24, 55, 'sm', 'THE ARENA').setTint(0x8eabc1).setDepth(5);
     this.mapText = this.add.bitmapText(24, 67, 'pxo', '').setDepth(5);
     this.add.bitmapText(374, 67, 'sm', '< >').setOrigin(1, 0).setTint(0x80cfdb).setDepth(5);
+    // PLAY is the bot match above; the full match setup (heroes per slot, teams, modes) is one tap away.
+    const more = this.add.bitmapText(CENTER_X + CENTER_W - 6, 55, 'sm', 'MORE OPTIONS: TEAMS, MODES >').setOrigin(1, 0).setTint(0xffd86f).setDepth(7);
+    more.setInteractive({ useHandCursor: true }).on('pointerdown', () => {
+      if (this.editing === null)
+        this.go('lobby');
+    });
     this.blurb = [0, 1].map(l => this.add.bitmapText(24, 263 + l * 8, 'sm', '').setTint(0xa9bdce).setDepth(5));
     for (const [r, label, x, w] of [['players', 'PLAYERS', 12, 106], ['bots', 'BOTS', 130, 106], ['skill', 'SKILL', 248, 148]] as const) {
       this.add.bitmapText(x + 5, 291, 'sm', label).setTint(0x8da8be).setDepth(5);
@@ -567,7 +572,7 @@ export class TitleScene extends Phaser.Scene {
     }
     else if (this.row === 'buttons') {
       mode = 'buttons';
-      items = [hint.move('CHOOSE', 'lr'), hint.ok('GO'), hint.move('FIGHTERS & MAP', 'ud'), hint.key('SETUP', ['L'], [3]), hint.key('CONTROLS', ['C'], [2])];
+      items = [hint.move('CHOOSE', 'lr'), hint.ok('GO'), hint.move('FIGHTERS & MAP', 'ud'), hint.key('MORE OPTIONS', ['L'], [3]), hint.key('CONTROLS', ['C'], [2])];
     }
     else if (this.row === 'p1hero' || this.row === 'p2hero') {
       mode = 'fighters';
@@ -575,7 +580,7 @@ export class TitleScene extends Phaser.Scene {
     }
     else {
       mode = 'rows';
-      items = [hint.move('CHANGE', 'lr'), hint.move('ROW', 'ud'), hint.key('SETUP', ['L'], [3]), hint.key('CONTROLS', ['C'], [2])];
+      items = [hint.move('CHANGE', 'lr'), hint.move('ROW', 'ud'), hint.key('MORE OPTIONS', ['L'], [3]), hint.key('CONTROLS', ['C'], [2])];
     }
     if (mode !== this.barMode) {
       this.barMode = mode;
