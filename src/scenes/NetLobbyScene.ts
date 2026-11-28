@@ -181,8 +181,8 @@ export class NetLobbyScene extends Phaser.Scene {
       this.attach();
       this.phase = this.client.room ? 'room' : 'rooms';
       if (this.phase === 'rooms') this.pollRooms();
-    } else if (this.role === 'online' || this.role === 'host') {
-      // public build: online play and hosting are not ready yet (JOIN GAME still works for LAN tests)
+    } else if (this.role === 'host' || (this.role === 'online' && !onlineServerUrl())) {
+      // hosting is LAN play; PLAY ONLINE needs a server address in the build (VITE_ONLINE_SERVER)
       this.phase = 'soon';
     } else {
       void this.connect();
