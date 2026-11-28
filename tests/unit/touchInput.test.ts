@@ -55,3 +55,15 @@ describe('left / right touch pad', () => {
     expect(padSide(-2, 50)).toBe(-1);
   });
 });
+
+describe('touch button layout', () => {
+  it('keeps sizes in range and writes a transform only when moved or resized', async () => {
+    const { clampSize, spotTransform, SIZE_MIN, SIZE_MAX } = await import('../../src/input/touch');
+    expect(clampSize(5)).toBe(SIZE_MAX);
+    expect(clampSize(0.1)).toBe(SIZE_MIN);
+    expect(clampSize(1.04)).toBe(1);
+    expect(spotTransform(undefined)).toBe('');
+    expect(spotTransform({ x: 0, y: 0, s: 1 })).toBe('');
+    expect(spotTransform({ x: -3.5, y: 2, s: 1.2 })).toBe('translate(-3.50vw,2.00vh) scale(1.2)');
+  });
+});

@@ -108,7 +108,47 @@ html.touch,html.touch *,#touch,#touch *{-webkit-user-select:none;user-select:non
 .m-back{right:calc(var(--u)*22 + var(--sr,0px));bottom:calc(var(--u)*4 + var(--sb,0px));width:calc(var(--u)*11);height:calc(var(--u)*11);background:rgba(234,74,74,.45)!important;font-size:calc(var(--u)*2)!important}
 #touch[data-mode=skip] .m:not(.m-ok){display:none}
 #touch[data-mode=skip] .g{display:none}
+/* layout editor (Settings > EDIT BUTTON LAYOUT): every game button shows, a finger drags one, the bar resizes it */
+#touch[data-mode=edit]{pointer-events:auto;background:rgba(0,0,0,.35)}
+#touch[data-mode=edit] .m{display:none}
+#touch[data-mode=edit] .g{display:flex;opacity:1}
+#touch .g.sel{outline:3px dashed #f8c840;outline-offset:2px}
+#touch .ebar{display:none;position:absolute;top:calc(var(--u)*2 + var(--st,0px));left:50%;transform:translateX(-50%);gap:calc(var(--u)*1.5);pointer-events:auto}
+#touch[data-mode=edit] .ebar{display:flex}
+#touch .ebar b{padding:calc(var(--u)*1.6) calc(var(--u)*2.6);background:rgba(20,15,30,.85);border:2px solid rgba(255,255,255,.6);border-radius:calc(var(--u)*2);font-size:calc(var(--u)*2.4)}
+#touch .ebar b.done{background:rgba(90,200,90,.8)}
+#touch .ehint{display:none;position:absolute;top:calc(var(--u)*11 + var(--st,0px));width:100%;text-align:center;font-size:calc(var(--u)*2.2);text-shadow:0 1px 2px #000;pointer-events:none}
+#touch[data-mode=edit] .ehint{display:block}
 `;
+
+/** the player's own button layout: per button, an offset (in % of the screen width / height) and a size factor */
+export interface Spot { x: number; y: number; s: number }
+const LAYOUT_KEY = 'brawlkai.touchLayout';
+export const SIZE_MIN = 0.6;
+export const SIZE_MAX = 1.8;
+
+export function loadLayout(): Record<string, Spot> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? '{}') as Record<string, Spot>;
+    const out: Record<string, Spot> = {};
+    for (const [k, v] of Object.entries(raw)) {
+      if (v && Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.s)) out[k] = { x: v.x, y: v.y, s: clampSize(v.s) };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function clampSize(s: number): number {
+  return Math.round(Math.max(SIZE_MIN, Math.min(SIZE_MAX, s)) * 10) / 10;
+}
+
+/** the CSS transform for one button's spot ('' = the default place and size) */
+export function spotTransform(p: Spot | undefined): string {
+  if (!p || (p.x === 0 && p.y === 0 && p.s === 1)) return '';
+  return `translate(${p.x.toFixed(2)}vw,${p.y.toFixed(2)}vh) scale(${p.s})`;
+}
 
 /** keep receiving a finger's events after it slides off the element (not possible for synthetic test events) */
 function capture(el: HTMLElement, id: number): void {
@@ -142,6 +182,12 @@ class TouchUI {
   /** how many fingers / buttons hold each key right now */
 
   private refs = new Map<string, number>();
+  /** layout editor state */
+  private layout: Record<string, Spot> = {};
+  private editing = false;
+  private editDone: (() => void) | null = null;
+  private sel: HTMLElement | null = null;
+  private drag: { id: number; el: HTMLElement; sx: number; sy: number; ox: number; oy: number } | null = null;
 
   private press(code: string): void {
     const n = (this.refs.get(code) ?? 0) + 1;
@@ -177,6 +223,7 @@ class TouchUI {
 
     this.pad = document.createElement('div');
     this.pad.className = 'pad g';
+    this.pad.dataset.lid = 'pad';
     ARROWS.forEach((glyph, i) => {
       const el = document.createElement('i');
       el.textContent = glyph;
@@ -194,6 +241,9 @@ class TouchUI {
 
     for (const b of GAME_BUTTONS) root.appendChild(this.button(b, 'g'));
     for (const b of MENU_BUTTONS) root.appendChild(this.button(b, 'm'));
+    this.buildEditor(root);
+    this.layout = loadLayout();
+    this.applyLayout();
     document.body.appendChild(root);
 
     // The browser's own gestures must never reach the game: double-tap zoom and its magnifier loupe, press-and-hold
@@ -229,7 +279,7 @@ class TouchUI {
   }
 
   setMode(m: TouchMode): void {
-    if (!this.root || m === this.mode) return;
+    if (!this.root || m === this.mode || this.editing) return;
     this.mode = m;
     this.root.dataset.mode = m;
     const ok = this.root.querySelector('.m-ok');
@@ -245,10 +295,132 @@ class TouchUI {
     return this.mode;
   }
 
+  // ------------------------------------------------------------------ layout editor
+
+  get isEditing(): boolean {
+    return this.editing;
+  }
+
+  /** Open the layout editor over the current screen; onDone runs when the player taps DONE. */
+  editLayout(onDone: () => void): void {
+    if (!this.root || this.editing) return;
+    this.releaseAll();
+    this.editing = true;
+    this.editDone = onDone;
+    this.root.dataset.mode = 'edit';
+    this.root.dataset.hero = 'on';
+  }
+
+  private applyLayout(): void {
+    this.root?.querySelectorAll<HTMLElement>('[data-lid]').forEach((el) => {
+      el.style.transform = spotTransform(this.layout[el.dataset.lid!]);
+    });
+  }
+
+  private saveLayout(): void {
+    try {
+      localStorage.setItem(LAYOUT_KEY, JSON.stringify(this.layout));
+    } catch {
+      /* storage full or blocked: the layout lasts this visit only */
+    }
+  }
+
+  private spot(id: string): Spot {
+    return (this.layout[id] ??= { x: 0, y: 0, s: 1 });
+  }
+
+  private buildEditor(root: HTMLDivElement): void {
+    const bar = document.createElement('div');
+    bar.className = 'ebar';
+    const add = (label: string, fn: () => void, cls = '') => {
+      const b = document.createElement('b');
+      b.textContent = label;
+      if (cls) b.className = cls;
+      b.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        fn();
+        this.buzz(8);
+      });
+      bar.appendChild(b);
+    };
+    const resize = (d: number) => {
+      const id = this.sel?.dataset.lid;
+      if (!id) return;
+      const p = this.spot(id);
+      p.s = clampSize(p.s + d);
+      this.applyLayout();
+    };
+    add('SMALLER', () => resize(-0.1));
+    add('BIGGER', () => resize(0.1));
+    add('RESET', () => {
+      this.layout = {};
+      this.applyLayout();
+    });
+    add('DONE', () => this.closeEditor(), 'done');
+    root.appendChild(bar);
+    const hint = document.createElement('div');
+    hint.className = 'ehint';
+    hint.textContent = 'DRAG A BUTTON TO MOVE IT. TAP IT, THEN SMALLER / BIGGER.';
+    root.appendChild(hint);
+
+    // capture phase: in the editor a touch moves a button and never presses its key
+    root.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (!this.editing) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const el = (e.target as HTMLElement).closest<HTMLElement>('[data-lid]');
+        if (!el) return;
+        this.sel?.classList.remove('sel');
+        this.sel = el;
+        el.classList.add('sel');
+        const p = this.spot(el.dataset.lid!);
+        this.drag = { id: e.pointerId, el, sx: e.clientX, sy: e.clientY, ox: p.x, oy: p.y };
+        capture(root, e.pointerId);
+      },
+      true,
+    );
+    root.addEventListener(
+      'pointermove',
+      (e) => {
+        if (!this.editing || !this.drag || e.pointerId !== this.drag.id) return;
+        e.stopPropagation();
+        const p = this.spot(this.drag.el.dataset.lid!);
+        p.x = this.drag.ox + ((e.clientX - this.drag.sx) / window.innerWidth) * 100;
+        p.y = this.drag.oy + ((e.clientY - this.drag.sy) / window.innerHeight) * 100;
+        this.applyLayout();
+      },
+      true,
+    );
+    const end = (e: PointerEvent) => {
+      if (!this.editing) return;
+      e.stopPropagation();
+      if (this.drag && e.pointerId === this.drag.id) this.drag = null;
+    };
+    for (const t of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) root.addEventListener(t, end, true);
+  }
+
+  private closeEditor(): void {
+    if (!this.root) return;
+    this.sel?.classList.remove('sel');
+    this.sel = null;
+    this.drag = null;
+    this.editing = false;
+    this.saveLayout();
+    this.mode = 'off';
+    this.root.dataset.mode = 'off';
+    const done = this.editDone;
+    this.editDone = null;
+    done?.();
+  }
+
   // ------------------------------------------------------------------ buttons
 
   private button(b: ButtonDef, group: 'g' | 'm'): HTMLDivElement {
     const el = document.createElement('div');
+    if (group === 'g') el.dataset.lid = b.id;
     el.className = `tb ${group} ${b.cls}${b.hero ? ' hero' : ''}${b.sub ? ' sub' : ''}`;
     el.textContent = b.label;
     if (b.sub) {

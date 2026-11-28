@@ -15,6 +15,7 @@ type Row =
   | { label: string; key: keyof Settings; kind: 'pct'; min?: number }
   | { label: string; key: keyof Settings; kind: 'bool' }
   | { label: string; kind: 'stats' }
+  | { label: string; kind: 'layout' }
   | { label: string; kind: 'back' };
 
 const ROWS: Row[] = [
@@ -33,7 +34,7 @@ const ROWS: Row[] = [
   { label: 'SHARE ANONYMOUS PLAY STATS', kind: 'stats' },
 
   // (only where there are on-screen buttons; never fully invisible)
-  ...(isTouchDevice() ? [{ label: 'BUTTON OPACITY', key: 'touchOpacity', kind: 'pct', min: 0.2 } as Row] : []),
+  ...(isTouchDevice() ? [{ label: 'BUTTON OPACITY', key: 'touchOpacity', kind: 'pct', min: 0.2 } as Row, { label: 'EDIT BUTTON LAYOUT', kind: 'layout' } as Row] : []),
   { label: 'BACK', kind: 'back' },
 ];
 
@@ -78,6 +79,7 @@ export class SettingsScene extends Phaser.Scene {
 
   override update(_t: number, deltaMs: number): void {
     this.t += deltaMs / 1000;
+    if (touchUI.isEditing) return;
     if (menu.back() || (menu.confirm() && ROWS[this.row].kind === 'back')) {
       saveSettings();
       audio.play('uiBack');
@@ -95,11 +97,14 @@ export class SettingsScene extends Phaser.Scene {
     }
     const r = ROWS[this.row];
     const lr = menu.left() ? -1 : menu.right() ? 1 : menu.confirm() ? 1 : 0;
-    if (lr && r.kind === 'stats') {
+    if (lr && r.kind === 'layout') {
+      audio.play('uiOk');
+      touchUI.editLayout(() => audio.play('uiOk'));
+    } else if (lr && r.kind === 'stats') {
       setStatsEnabled(!statsEnabled());
       if (!statsEnabled()) dropQueued();
       audio.play('uiOk');
-    } else if (lr && r.kind !== 'back' && r.kind !== 'stats') {
+    } else if (lr && r.kind !== 'back' && r.kind !== 'stats' && r.kind !== 'layout') {
       const s = settings as unknown as Record<string, number | boolean>;
       if (r.kind === 'pct') s[r.key] = Math.round(Math.max(r.min ?? 0, Math.min(1, (s[r.key] as number) + lr * 0.1)) * 10) / 10;
       else s[r.key] = !s[r.key];
@@ -139,7 +144,9 @@ export class SettingsScene extends Phaser.Scene {
         return;
       }
       label.setText(r.label).setTint(sel ? 0xffffff : 0xc3c9dc);
-      if (r.kind === 'stats') {
+      if (r.kind === 'layout') {
+        val.setText('OPEN').setTint(sel ? 0xffffff : 0xc3c9dc);
+      } else if (r.kind === 'stats') {
         toggle(g, VIEW_W / 2 + 110, y, statsEnabled());
         val.setText('');
       } else if (r.kind === 'pct') {
