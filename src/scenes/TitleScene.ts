@@ -18,14 +18,12 @@ import { openFighterPicker } from './FightersScene';
 import { pokemonSpecies, pokemonStage, pokemonTeam, type PokemonSpecies } from '../sim/data/pokemon';
 import { getMap, MAP_LIST } from '../sim/map/maps';
 import { loadLobby, saveLobby } from './lobby';
-import { defaultSetup } from './MatchScene';
 import { hint, HintBar } from './kit';
 import { PLAYER_COLORS, Puppet } from './ui';
 import { textWidth } from '../art/font';
 import { bakeMapPreview } from '../art/mapPreview';
 import { openFeedback } from '../feedback/feedbackOverlay';
 import { trackScreen } from '../online/telemetry';
-const DIFF_ORDER = ['easy', 'normal', 'hard', 'expert'] as const;
 const BUTTONS = [
   { label: 'PLAY', action: 'quick' },
   { label: 'PLAY ONLINE', action: 'online' },
@@ -38,7 +36,7 @@ const BUTTONS = [
 ] as const;
 type ButtonAction = (typeof BUTTONS)[number]['action'] | 'lobby';
 /** Focus order (Up/Down). Left/Right changes the value; on the button row it picks a button. */
-const ROWS = ['p1name', 'p1hero', 'p2name', 'p2hero', 'map', 'players', 'bots', 'skill', 'buttons'] as const;
+const ROWS = ['p1name', 'p1hero', 'p2name', 'p2hero', 'map', 'buttons'] as const;
 type Row = (typeof ROWS)[number];
 const MAP_CHOICES = ['random', ...MAP_LIST.map((m) => m.id)];
 const CARD_W = 220;
@@ -61,7 +59,7 @@ const BUTTON_RECTS: [number, number][] = (() => {
   });
 })();
 /** Short one-line pitch per fighter for the cards (heroes add their signature move below). */
-const SCRAPPER_DESC = 'ATTACK + ABILITY FOR SHOULDER CHECK. CUSTOMIZE THE LOOK IN MORE OPTIONS.';
+const SCRAPPER_DESC = 'ATTACK + ABILITY FOR SHOULDER CHECK. CUSTOMIZE THE LOOK IN MATCH SETUP.';
 function wrap(text: string, maxChars: number): string[] {
   const out: string[] = [];
   let line = '';
@@ -110,9 +108,7 @@ export class TitleScene extends Phaser.Scene {
   }[] = [];
   private mapText!: Phaser.GameObjects.BitmapText;
   private blurb: Phaser.GameObjects.BitmapText[] = [];
-  private valueTexts: Partial<Record<Row, Phaser.GameObjects.BitmapText>> = {};
   private buttonTexts: Phaser.GameObjects.BitmapText[] = [];
-  private warn!: Phaser.GameObjects.BitmapText;
   private bar!: HintBar;
   private barMode = '';
   private ctl: Phaser.GameObjects.BitmapText[][] = [];
@@ -131,7 +127,6 @@ export class TitleScene extends Phaser.Scene {
     this.puppets = [];
     this.cardTexts = [];
     this.blurb = [];
-    this.valueTexts = {};
     this.buttonTexts = [];
     this.drawnMap = '';
     this.barMode = '';
@@ -162,7 +157,6 @@ export class TitleScene extends Phaser.Scene {
     this.buildCenter();
     this.buttonTexts = BUTTONS.map((b) => this.add.bitmapText(0, 320, 'pxo', b.label).setOrigin(0.5).setDepth(5));
     this.buildTapTargets();
-    this.warn = this.add.bitmapText(VIEW_W / 2, 335, 'sm', '').setOrigin(0.5, 0).setTint(0x8d95b0).setDepth(5);
     this.bar = new HintBar(this, VIEW_H - 15, 30);
     this.add.bitmapText(VIEW_W - 4, 4, 'sm', 'V' + __APP_VERSION__).setOrigin(1, 0).setTint(0x5a5668).setDepth(5);
     this.refresh();
@@ -199,7 +193,6 @@ export class TitleScene extends Phaser.Scene {
       ['p1name', 478, 68, 142], ['p1hero', 478, 86, 142],
       ['p2name', 478, 186, 142], ['p2hero', 478, 204, 142],
       ['map', CENTER_X + 8, 62, CENTER_W - 16],
-      ['players', 12, 287, 106], ['bots', 130, 287, 106], ['skill', 248, 287, 148],
     ];
     for (const [row, x, y, w] of zones) {
       const z = this.add.zone(x, y, w, 16).setOrigin(0, 0).setDepth(7).setInteractive({ useHandCursor: true });
@@ -263,17 +256,7 @@ export class TitleScene extends Phaser.Scene {
     this.add.bitmapText(24, 55, 'sm', 'THE ARENA').setTint(0x8eabc1).setDepth(5);
     this.mapText = this.add.bitmapText(24, 67, 'pxo', '').setDepth(5);
     this.add.bitmapText(374, 67, 'sm', '< >').setOrigin(1, 0).setTint(0x80cfdb).setDepth(5);
-    // PLAY is the bot match above; the full match setup (heroes per slot, teams, modes) is one tap away.
-    const more = this.add.bitmapText(CENTER_X + CENTER_W - 6, 55, 'sm', 'MORE OPTIONS: TEAMS, MODES >').setOrigin(1, 0).setTint(0xffd86f).setDepth(7);
-    more.setInteractive({ useHandCursor: true }).on('pointerdown', () => {
-      if (this.editing === null)
-        this.go('lobby');
-    });
     this.blurb = [0, 1].map(l => this.add.bitmapText(24, 263 + l * 8, 'sm', '').setTint(0xa9bdce).setDepth(5));
-    for (const [r, label, x, w] of [['players', 'PLAYERS', 12, 106], ['bots', 'BOTS', 130, 106], ['skill', 'SKILL', 248, 148]] as const) {
-      this.add.bitmapText(x + 5, 291, 'sm', label).setTint(0x8da8be).setDepth(5);
-      this.valueTexts[r] = this.add.bitmapText(x + w - 6, 289, 'pxo', '').setOrigin(1, 0).setDepth(5);
-    }
   }
   private applyTheme(): void {
     const mapId = this.resolvedPreviewMap();
@@ -305,24 +288,14 @@ export class TitleScene extends Phaser.Scene {
   }
   // ------------------------------------------------------------------ input
   private go(action: ButtonAction): void {
-    if (action === 'quick' && settings.quickPlayers + settings.quickBots < 2) {
-      audio.play('uiBack');
-      this.cameras.main.shake(120, 0.004);
-      return;
-    }
     audio.play('uiOk');
-    if (action === 'quick') {
-      const params = new URLSearchParams(location.search);
-      params.set('bots', String(settings.quickBots));
-      params.set('diff', settings.botDifficulty);
-      params.set('humans', String(settings.quickPlayers));
-      const mapId = settings.quickMap === 'random' ? MAP_LIST[Math.floor(Math.random() * MAP_LIST.length)].id : settings.quickMap;
-      params.set('map', mapId);
-      params.delete('heroes'); // the cards decide
-      this.scene.start('match', defaultSetup(params));
+    if (action === 'quick' || action === 'lobby') {
+      // PLAY = match setup (pick every fighter, bots, teams, mode) with START focused: one more press fights.
+      const cfg = loadLobby();
+      cfg.mapId = settings.quickMap;
+      saveLobby(cfg);
+      this.scene.start('lobby', { focus: 'start' });
     }
-    else if (action === 'lobby')
-      this.scene.start('lobby');
     else if (action === 'fighters')
       this.scene.start('fighters', { hero: 'naruto' });
     else if (action === 'host' || action === 'join' || action === 'online')
@@ -368,17 +341,6 @@ export class TitleScene extends Phaser.Scene {
       case 'map': {
         const i = MAP_CHOICES.indexOf(settings.quickMap);
         settings.quickMap = MAP_CHOICES[(Math.max(0, i) + d + MAP_CHOICES.length) % MAP_CHOICES.length];
-        return true;
-      }
-      case 'players':
-        settings.quickPlayers = settings.quickPlayers === 1 ? 2 : 1;
-        return true;
-      case 'bots':
-        settings.quickBots = (settings.quickBots + d + 9) % 9;
-        return true;
-      case 'skill': {
-        const i = DIFF_ORDER.indexOf(settings.botDifficulty);
-        settings.botDifficulty = DIFF_ORDER[(i + d + DIFF_ORDER.length) % DIFF_ORDER.length];
         return true;
       }
       default:
@@ -470,15 +432,7 @@ export class TitleScene extends Phaser.Scene {
       else if (menu.confirm())
         changed = this.change(this.row, 1);
     }
-    // shortcuts (as before): 0-8 = bots, Tab = bot skill, L = match setup, C = controls
-    for (let d = 0; d <= 8; d++) {
-      if (keyboard.justPressed('Digit' + d) || keyboard.justPressed('Numpad' + d)) {
-        settings.quickBots = d;
-        changed = true;
-      }
-    }
-    if (keyboard.justPressed('Tab'))
-      changed = this.change('skill', 1);
+    // shortcuts: L = match setup, C = controls
     if (changed) {
       saveSettings();
       audio.play('uiMove');
@@ -516,7 +470,7 @@ export class TitleScene extends Phaser.Scene {
     };
     const focus = (x: number, y: number, w: number) => g.fillStyle(0x34516c, .8).fillRect(x, y, w, 14);
     for (let i = 0; i < 2; i++) {
-      const x = this.cardX(i), y = this.cardY(i), off = i === 1 && settings.quickPlayers < 2;
+      const x = this.cardX(i), y = this.cardY(i), off = false;
       const nameRow: Row = i === 0 ? 'p1name' : 'p2name', heroRow: Row = i === 0 ? 'p1hero' : 'p2hero';
       panel(x, y, CARD_W, CARD_H, PLAYER_COLORS[i], sel(nameRow) || sel(heroRow));
       g.fillStyle(PLAYER_COLORS[i], .16).fillRect(x + 1, y + 3, CARD_W - 2, 12);
@@ -543,11 +497,6 @@ export class TitleScene extends Phaser.Scene {
       const b = wrap(getMap(preview).blurb?.toUpperCase() ?? '', 85);
       this.blurb.forEach((t, n) => t.setText(b[n] ?? ''));
     }
-    const vals = { players: String(settings.quickPlayers), bots: String(settings.quickBots), skill: settings.botDifficulty.toUpperCase() };
-    for (const [r, x, w] of [['players', 12, 106], ['bots', 130, 106], ['skill', 248, 148]] as const) {
-      panel(x, 286, w, 18, 0x769bb3, sel(r));
-      this.valueTexts[r]!.setText(sel(r) ? '< ' + vals[r] + ' >' : vals[r]).setTint(sel(r) ? 0xffe3a4 : 0xdae5ef);
-    }
     const buttons = BUTTON_RECTS;
     this.buttonTexts.forEach((t, i) => {
       const [x, w] = buttons[i];
@@ -557,9 +506,9 @@ export class TitleScene extends Phaser.Scene {
       t.setPosition(x + w / 2, 320).setScale(i === 0 ? 1.2 : 1)
         .setTint(i === 0 ? 0x162337 : on ? 0xffe9c5 : 0xc1d2e4).setAlpha(1);
     });
-    this.footerText(settings.quickPlayers + settings.quickBots);
+    this.footerText();
   }
-  private footerText(fighters: number): void {
+  private footerText(): void {
     let mode: string;
     let items;
     if (this.editing !== null) {
@@ -572,7 +521,7 @@ export class TitleScene extends Phaser.Scene {
     }
     else if (this.row === 'buttons') {
       mode = 'buttons';
-      items = [hint.move('CHOOSE', 'lr'), hint.ok('GO'), hint.move('FIGHTERS & MAP', 'ud'), hint.key('MORE OPTIONS', ['L'], [3]), hint.key('CONTROLS', ['C'], [2])];
+      items = [hint.move('CHOOSE', 'lr'), hint.ok('GO'), hint.move('FIGHTERS & MAP', 'ud'), hint.key('CONTROLS', ['C'], [2])];
     }
     else if (this.row === 'p1hero' || this.row === 'p2hero') {
       mode = 'fighters';
@@ -580,14 +529,12 @@ export class TitleScene extends Phaser.Scene {
     }
     else {
       mode = 'rows';
-      items = [hint.move('CHANGE', 'lr'), hint.move('ROW', 'ud'), hint.key('MORE OPTIONS', ['L'], [3]), hint.key('CONTROLS', ['C'], [2])];
+      items = [hint.move('CHANGE', 'lr'), hint.move('ROW', 'ud'), hint.key('CONTROLS', ['C'], [2])];
     }
     if (mode !== this.barMode) {
       this.barMode = mode;
       this.bar.set(items);
     }
     this.bar.update();
-    const need = fighters < 2 && this.row === 'buttons';
-    this.warn.setText(need ? 'ADD BOTS OR A SECOND PLAYER (NEED 2 FIGHTERS)' : this.row === 'buttons' ? '' : '').setTint(hexToNum(P.red2));
   }
 }

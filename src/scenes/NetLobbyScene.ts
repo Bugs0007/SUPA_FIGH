@@ -520,7 +520,7 @@ export class NetLobbyScene extends Phaser.Scene {
       this.sub.setText('');
       this.lines[3].setText('UNDER DEVELOPMENT').setTint(0xf8c840);
       this.lines[5].setText('THIS MODE IS COMING IN A FUTURE UPDATE').setTint(0xffffff);
-      this.lines[6].setText('PLAY QUICK MATCH OR MATCH SETUP FOR NOW').setTint(0x8d95b0);
+      this.lines[6].setText('PRESS PLAY TO FIGHT BOTS FOR NOW').setTint(0x8d95b0);
       this.bar.set([hint.back('BACK')]);
     } else if (this.phase === 'error') this.renderError();
     else if (this.phase === 'rooms') this.renderRooms(g);

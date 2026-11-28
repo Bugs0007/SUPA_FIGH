@@ -2,12 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { defaultLobby, lobbyProblem, lobbyToMatch } from '../../src/scenes/lobby';
 
 describe('lobby', () => {
-  it('default lobby is startable: 2 keyboards + 3 bots', () => {
+  it('default lobby is startable: 1 keyboard + 4 bots', () => {
     const c = defaultLobby();
     expect(lobbyProblem(c)).toBeNull();
     const m = lobbyToMatch(c, 1);
-    expect(m.players.map((p) => p.label)).toEqual(['P1', 'P2', 'B1', 'B2', 'B3']);
-    expect(m.players.map((p) => p.input)).toEqual(['kb0', 'kb1', 'bot', 'bot', 'bot']);
+    expect(m.players.map((p) => p.label)).toEqual(['P1', 'B1', 'B2', 'B3', 'B4']);
+    expect(m.players.map((p) => p.input)).toEqual(['kb0', 'bot', 'bot', 'bot', 'bot']);
     expect(m.config.fighters.length).toBe(5);
   });
 

@@ -5,7 +5,6 @@ import { randomAppearance, PLAYER_PRESETS, type Appearance } from '../art/appear
 import { heroLook } from '../art/heroArt';
 import { hexToNum, TEAM_COLORS } from '../art/palette';
 import type { Difficulty } from '../ai/botData';
-import { isTouchDevice } from '../game/display';
 import { load, save } from '../game/storage';
 import { settings } from '../game/settings';
 
@@ -81,7 +80,7 @@ export const MODE_ORDER: GameMode[] = ['brawl', 'deathmatch', 'koth', 'juggernau
 
 export function defaultLobby(): LobbyCfg {
   const slots: SlotCfg[] = Array.from({ length: MAX_SLOTS }, (_, i) => ({
-    kind: i === 0 ? 'kb0' : i === 1 ? (isTouchDevice() ? 'bot' : 'kb1') : i < 5 ? 'bot' : 'empty',
+    kind: i === 0 ? 'kb0' : i < 5 ? 'bot' : 'empty', // solo vs 4 bots by default; add P2 in the slot list
     team: 0,
     difficulty: 'normal',
     look: i < 2 ? PLAYER_PRESETS[i] : randomAppearance(),

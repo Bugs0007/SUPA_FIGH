@@ -46,7 +46,9 @@ test('restart and re-enter a match several times without errors', async ({ page 
   await pauseAction(page, 'quit');
   await onScene(page, 'title');
   await page.waitForTimeout(200);
-  await press(page, 'Enter'); // quick match from the title
+  await press(page, 'Enter'); // PLAY from the title -> match setup
+  await onScene(page, 'lobby');
+  await press(page, 'Enter'); // START MATCH
   await ticksPast(page, 30);
   await page.waitForTimeout(300);
   expect(errors).toEqual([]);

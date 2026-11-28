@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
-// Main menu: player names, fighter (hero) choice and map choice flow into the quick match.
+// Main menu: player names, fighter (hero) choice and map choice flow into match setup (PLAY).
 
 type Handle = {
   match: () => { cfg: { mapId: string }; world: { tick: number; fighters: { name: string; hero: string; isBot: boolean; master: number }[] } } | null;
@@ -33,8 +33,10 @@ test('Sasuke and a new arena can be chosen from the title, including the full pr
     await page.waitForTimeout(80);
   }
   await page.screenshot({ path: 'tests/e2e/screenshots/title-sasuke-valley.png' });
-  // The right side of the Quick Match button is clickable.
+  // The right side of the PLAY button is clickable; it opens match setup with START focused.
   await page.mouse.click(170, 640);
+  await onScene(page, 'lobby');
+  await press(page, 'Enter');
   await page.waitForFunction(() => ((window as unknown as { __GAME__?: Handle }).__GAME__?.match()?.world.tick ?? 0) > 10);
   const picked = await page.evaluate(() => {
     const m = (window as unknown as { __GAME__: Handle }).__GAME__.match()!;
@@ -51,7 +53,7 @@ async function press(page: Page, key: string, times = 1): Promise<void> {
   }
 }
 
-test('name, fighter and map from the title screen are used by quick match', async ({ page }) => {
+test('name, fighter and map from the title screen are used by match setup', async ({ page }) => {
   const errors = collectErrors(page);
   await page.goto('/?timer=1');
   await onScene(page, 'title');
@@ -79,9 +81,10 @@ test('name, fighter and map from the title screen are used by quick match', asyn
 
   await page.mouse.click(600, 330); // Test Arena -> Rooftops
   await page.mouse.click(600, 330); // Rooftops -> Night Train
-  await press(page, 'Digit1');
   await page.screenshot({ path: 'tests/e2e/screenshots/title-setup.png' });
-  await page.mouse.click(80, 640); // Quick Match
+  await page.mouse.click(80, 640); // PLAY -> match setup
+  await onScene(page, 'lobby');
+  await press(page, 'Enter'); // START MATCH
   await page.waitForFunction(() => ((window as unknown as { __GAME__?: Handle }).__GAME__?.match()?.world.tick ?? 0) > 10);
   const info = await page.evaluate(() => {
     const g = (window as unknown as { __GAME__: Handle }).__GAME__;
@@ -90,13 +93,12 @@ test('name, fighter and map from the title screen are used by quick match', asyn
     return { map: m.cfg.mapId, fighters: m.world.fighters.filter((f) => f.master < 0).map((f) => ({ name: f.name, hero: f.hero, bot: f.isBot })) };
   });
   expect(info.map).toBe('train');
-  expect(info.fighters).toEqual([
-    { name: 'BHAGATH', hero: 'goku', bot: false },
-    { name: 'P2', hero: 'naruto', bot: false },
-    { name: 'BOT 1', hero: '', bot: true },
-  ]);
+  // default setup: you + 4 bots
+  expect(info.fighters[0]).toEqual({ name: 'BHAGATH', hero: 'goku', bot: false });
+  expect(info.fighters.slice(1).every((f) => f.bot)).toBe(true);
+  expect(info.fighters.length).toBe(5);
   await page.waitForTimeout(400);
-  await page.screenshot({ path: 'tests/e2e/screenshots/title-quickmatch.png' });
+  await page.screenshot({ path: 'tests/e2e/screenshots/title-play.png' });
 
   // profiles persist: back on the title the card still says BHAGATH / GOKU, and the lobby's
   // KEYBOARD 1 slot uses the same fighter
@@ -107,25 +109,5 @@ test('name, fighter and map from the title screen are used by quick match', asyn
   expect(stored[0].hero).toBe('goku');
   const lobby = await page.evaluate(() => JSON.parse(localStorage.getItem('scrapyard.lobby') ?? '{}'));
   expect(lobby.slots?.[0]?.hero).toBe('goku');
-  expect(errors).toEqual([]);
-});
-
-test('quick match refuses to start with fewer than 2 fighters', async ({ page }) => {
-  const errors = collectErrors(page);
-  await page.goto('/?timer=1');
-  await onScene(page, 'title');
-  await page.waitForTimeout(200);
-  await press(page, 'ArrowUp', 3); // PLAYERS (buttons -> skill -> bots -> players)
-  await press(page, 'ArrowRight'); // 2 -> 1
-  await press(page, 'Digit0'); // no bots
-  await press(page, 'ArrowDown', 3); // buttons
-  await press(page, 'Enter');
-  await page.waitForTimeout(300);
-  expect(await page.evaluate(() => (window as unknown as { __GAME__: Handle }).__GAME__.scene())).toContain('title');
-  await press(page, 'Digit2');
-  await press(page, 'Enter');
-  await page.waitForFunction(() => ((window as unknown as { __GAME__?: Handle }).__GAME__?.match()?.world.tick ?? 0) > 5);
-  const n = await page.evaluate(() => (window as unknown as { __GAME__: Handle }).__GAME__.match()!.world.fighters.filter((f) => !f.isBot).length);
-  expect(n).toBe(1);
   expect(errors).toEqual([]);
 });
